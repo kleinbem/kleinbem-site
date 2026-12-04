@@ -13,6 +13,6 @@ export const links: LinkEntry[] = [
   { label: "Resume / CV", url: "/experience", category: "Professional", hint: "Role history & engineering focus" },
   { label: "LinkedIn", url: "https://www.linkedin.com/in/martin-kleinberger", category: "Professional", hint: "Career background" },
   { label: "Substack", url: "https://kleinbem.substack.com", category: "Writing", hint: "Newsletter — notes & long-form writing" },
-  { label: "YouTube", url: "https://www.youtube.com/@kleinbem", category: "Writing", hint: "Engineering demos, local AI & NixOS benchmarks" },
+  { label: "YouTube", url: "https://www.youtube.com/@kleinbem-dev", category: "Writing", hint: "Engineering demos, local AI & NixOS benchmarks" },
   { label: "X / Twitter", url: "https://x.com/kleinbem", category: "Social" },
 ];
