@@ -23,3 +23,27 @@
   background-image:
     radial-gradient(50rem 26rem at 12% -20%, color-mix(in srgb, var(--color-accent) 8%, transparent), transparent 70%);
 }
+
+/* Readable tables inside markdown prose without overflowing narrow viewports. */
+.prose table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 1.5em;
+  border-collapse: collapse;
+  font-size: 0.85em;
+}
+
+.prose th,
+.prose td {
+  border-bottom: 1px solid var(--color-line);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.prose th {
+  font-weight: 600;
+  color: var(--color-heading);
+  border-bottom-width: 2px;
+}
