@@ -13,6 +13,19 @@ export type FAQ = {
 
 export const services: Service[] = [
   {
+    id: "local-ai-edge-inference",
+    title: "Local AI, Edge Inference & Benchmarking",
+    description:
+      "Production engineering for private, hardware-efficient LLM deployment — from constrained edge GPUs and NixOS hosts to distributed Mesh-LLM setups and reproducible evaluation pipelines.",
+    deliverables: [
+      "Local & out-of-core inference deployment (llama.cpp, Mesh-LLM, Skippy, CUDA/Vulkan/Metal)",
+      "Reproducible quantization, KL-divergence quality, and power/throughput benchmarking",
+      "Custom Rust/Python/TypeScript inference plugins and MCP/ACP agent integrations",
+      "Hermetic Nix packaging and sandboxed execution for private AI workloads",
+    ],
+    target: "Teams needing private, cost-predictable local AI inference without cloud vendor lock-in.",
+  },
+  {
     id: "infrastructure-automation",
     title: "Infrastructure Automation & Declarative Systems",
     description:

@@ -7,12 +7,12 @@ export type LinkEntry = {
 };
 
 export const links: LinkEntry[] = [
-  // LinkedIn and Mastodon removed 2026-09-14 — both still pointed at the
-  // scaffold's literal "your-handle" placeholder, i.e. live broken links on
-  // the homepage. Re-add once real profile URLs exist.
-  { label: "GitHub", url: "https://github.com/kleinbem", category: "Code", hint: "Open-source & personal projects" },
+  { label: "GitHub", url: "https://github.com/kleinbem", category: "Code", hint: "Open-source AI, Mesh-LLM & NixOS work" },
+  { label: "Hugging Face", url: "https://huggingface.co/kleinbem", category: "Code", hint: "Edge GGUFs, benchmark datasets & Spaces" },
   { label: "Email", url: "mailto:martin.kleinberger@kleinbem.dev", category: "Professional", hint: "Direct contact" },
-  { label: "Resume / CV", url: "/experience", category: "Professional", hint: "Full experience on this site" },
+  { label: "Resume / CV", url: "/experience", category: "Professional", hint: "Role history & engineering focus" },
+  { label: "LinkedIn", url: "https://www.linkedin.com/in/martin-kleinberger", category: "Professional", hint: "Career background" },
   { label: "Substack", url: "https://kleinbem.substack.com", category: "Writing", hint: "Newsletter — notes & long-form writing" },
+  { label: "YouTube", url: "https://www.youtube.com/@kleinbem", category: "Writing", hint: "Engineering demos, local AI & NixOS benchmarks" },
   { label: "X / Twitter", url: "https://x.com/kleinbem", category: "Social" },
 ];
