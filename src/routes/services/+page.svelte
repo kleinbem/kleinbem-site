@@ -49,7 +49,7 @@
 
 <Seo
 	title={`Services — ${site.name}`}
-	description="Infrastructure automation, platform & DevOps consulting, and migration & modernization services by Martin Kleinberger."
+	description="Local AI & edge inference, declarative NixOS automation, platform engineering, and migration consulting by Martin Kleinberger."
 	{extraJsonLd}
 />
 
@@ -57,15 +57,15 @@
 	<header>
 		<h1 class="text-3xl font-semibold tracking-tight text-heading sm:text-4xl">Services</h1>
 		<p class="mt-4 max-w-2xl text-[15px] leading-relaxed text-muted">
-			I work with engineering teams to build reproducible, low-toil infrastructure platforms.
-			Engagements are scoped as advisory retainers, fixed-scope modernization projects, or
-			targeted architecture audits.
+			I work with engineering teams on local AI / edge inference runtimes, reproducible
+			benchmarking, and declarative NixOS infrastructure platforms. Engagements are scoped as
+			advisory retainers, fixed-scope implementation projects, or targeted architecture audits.
 		</p>
 	</header>
 
 	<!-- Service Offerings -->
 	<div class="mt-10 grid gap-6">
-		{#each services as service}
+		{#each services as service (service.id)}
 			<article
 				id={service.id}
 				class="rounded-xl bg-surface p-6 shadow-elevation-1 transition-shadow hover:shadow-elevation-2"
@@ -87,7 +87,7 @@
 				<div class="mt-5 border-t border-outline/40 pt-4">
 					<h3 class="text-xs font-mono uppercase tracking-wider text-muted">Key Deliverables</h3>
 					<ul class="mt-3 grid gap-2.5 sm:grid-cols-2">
-						{#each service.deliverables as item}
+						{#each service.deliverables as item (item)}
 							<li class="flex items-start gap-2 text-sm text-fg">
 								<svg
 									class="mt-0.5 h-4 w-4 shrink-0 text-accent"
@@ -118,7 +118,7 @@
 		</p>
 
 		<div class="mt-6 grid gap-3">
-			{#each faqs as faq}
+			{#each faqs as faq (faq.question)}
 				<details
 					class="group rounded-xl bg-surface p-5 shadow-elevation-1 transition-shadow hover:shadow-elevation-2 [&_summary::-webkit-details-marker]:hidden"
 				>
@@ -149,8 +149,8 @@
 	<div class="mt-14 rounded-xl bg-accent-soft p-6">
 		<h2 class="text-lg font-medium text-accent-soft-fg">Have a project in mind?</h2>
 		<p class="mt-1 text-sm text-accent-soft-fg opacity-85">
-			Whether you need an architecture review, a fleet migration, or guidance on declarative
-			infrastructure, let's discuss your timeline and goals.
+			Whether you need local AI deployment on constrained hardware, a fleet migration, or guidance
+			on declarative infrastructure, let's discuss your timeline and goals.
 		</p>
 		<a
 			href={`mailto:${site.email}`}

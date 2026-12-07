@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { site } from '#lib/data/site.js';
 	import { links } from '#lib/data/links.js';
-	import { skills } from '#lib/data/experience.js';
+	import { education, languages, skills } from '#lib/data/experience.js';
 
 	interface Props {
 		title?: string;
@@ -50,11 +50,26 @@
 		'@context': 'https://schema.org',
 		'@type': 'Person',
 		name: site.name,
+		alternateName: 'kleinbem',
 		jobTitle: site.role,
 		description: site.tagline,
 		url: SITE_ORIGIN,
 		image: OG_IMAGE,
 		email: site.email,
+		worksFor: {
+			'@type': 'Organization',
+			name: 'KLEINBEM',
+			url: SITE_ORIGIN
+		},
+		homeLocation: {
+			'@type': 'Place',
+			name: 'Co. Cork, Ireland'
+		},
+		alumniOf: education.map((e) => ({
+			'@type': 'EducationalOrganization',
+			name: e.institution
+		})),
+		knowsLanguage: languages,
 		sameAs,
 		knowsAbout: skills
 	};
@@ -85,7 +100,9 @@
 
 <svelte:head>
 	<link rel="canonical" href={canonical} />
-	<link rel="me" href="https://gravatar.com/kleinbem" />
+	{#each sameAs as profileUrl (profileUrl)}
+		<link rel="me" href={profileUrl} />
+	{/each}
 	{#if noindex}
 		<meta name="robots" content="noindex, nofollow" />
 	{/if}
