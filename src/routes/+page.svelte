@@ -23,15 +23,27 @@
 
 <section class="hero-glow border-b border-line">
 	<div class="mx-auto max-w-3xl px-6 pt-20 pb-16">
-		<p class="mb-4 font-mono text-xs uppercase tracking-[0.2em] text-accent">
-			{site.location}
-		</p>
-		<h1 class="text-4xl font-semibold leading-[1.1] tracking-tight text-heading sm:text-5xl">
-			{site.name}
-		</h1>
-		<p class="mt-4 max-w-2xl text-xl leading-snug text-fg">
-			{site.role}
-		</p>
+		<div class="flex flex-col-reverse items-start justify-between gap-6 sm:flex-row sm:items-center">
+			<div>
+				<p class="mb-4 font-mono text-xs uppercase tracking-[0.2em] text-accent">
+					{site.location}
+				</p>
+				<h1 class="text-4xl font-semibold leading-[1.1] tracking-tight text-heading sm:text-5xl">
+					{site.name}
+				</h1>
+				<p class="mt-4 max-w-2xl text-xl leading-snug text-fg">
+					{site.role}
+				</p>
+			</div>
+			<img
+				src="/avatar.jpg"
+				alt={site.name}
+				width="112"
+				height="112"
+				fetchpriority="high"
+				class="h-24 w-24 shrink-0 rounded-full border border-outline object-cover shadow-elevation-1 sm:h-28 sm:w-28"
+			/>
+		</div>
 		<p class="mt-6 max-w-2xl text-[15px] leading-relaxed text-muted">
 			{site.bio}
 		</p>
@@ -52,7 +64,7 @@
 		</div>
 
 		<ul class="mt-10 flex flex-wrap gap-2">
-			{#each skills as skill}
+			{#each skills as skill (skill)}
 				<li class="rounded-lg border border-outline px-3 py-1.5 text-xs text-muted">
 					{skill}
 				</li>

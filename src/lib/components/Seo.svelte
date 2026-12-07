@@ -32,6 +32,7 @@
 	// pointing at a redirecting URL is a real Search-Console-flagged issue.
 	const SITE_ORIGIN = 'https://www.kleinbem.dev';
 	const OG_IMAGE = new URL('/og-image.png', SITE_ORIGIN).href;
+	const AVATAR_IMAGE = new URL('/avatar.jpg', SITE_ORIGIN).href;
 
 	const canonical = $derived(new URL(page.url.pathname, SITE_ORIGIN).href);
 
@@ -54,7 +55,7 @@
 		jobTitle: site.role,
 		description: site.tagline,
 		url: SITE_ORIGIN,
-		image: OG_IMAGE,
+		image: AVATAR_IMAGE,
 		email: site.email,
 		worksFor: {
 			'@type': 'Organization',
