@@ -57,10 +57,10 @@ export const experience: Role[] = [
     summary:
       "Led engineering quality, security controls, and large-scale platform migrations for major European financial and life-science organizations.",
     highlights: [
-      "Fresenius Health Care (Principal Quality Lead): guided 5 scrum teams (25 engineers) across Portugal and the Philippines on an AWS / SAP Cloud medical-device platform, owning security code audits, DevOps, and release performance.",
+      "Fresenius Health Care (Principal Quality Lead): delivered on-site in Switzerland and Lisbon, Portugal, guiding 5 scrum teams (25 engineers across Lisbon and Manila, Philippines) on an AWS / SAP Cloud medical-device platform, owning security code audits, DevOps, and release performance.",
       "UBS (Development Lead): led Federal Reserve (FED) regulatory security logging/monitoring onboarding and Client Data Protection controls (Splunk, Python, SQL).",
       "Allianz (Architect & Engineer, 5 years): migrated core z/OS insurance services to Linux across a 50+ person global transformation.",
-      "Commerzbank (Migrations Architect): ramped up and oversaw quality tooling for a 120-person offshore build team during the Dresdner Bank post-merger IT migration.",
+      "Commerzbank (Migrations Architect): spent 20 months on-site in Germany and 6 months on-site in Manila, Philippines building up and training a 120-person offshore build team and quality tooling during the Dresdner Bank post-merger IT migration.",
     ],
   },
   {
@@ -70,7 +70,7 @@ export const experience: Role[] = [
     summary:
       "Integration Solution Architect and team lead across banking, payment processing, and public health infrastructure.",
     highlights: [
-      "Credit Suisse: designed enterprise integration architecture for loans and mortgages platform renewal.",
+      "Credit Suisse (Switzerland): designed enterprise integration architecture for loans and mortgages platform renewal, transitioning delivery to Bangalore, India.",
       "First Data International: led stabilization and knowledge transfer for payment terminal and electronic wallet systems on Linux/J2EE.",
       "Austrian Social Security Institutions & BAWAG P.S.K.: delivered centralized health-insurance registry transition (AIX/CORBA) and core banking integration (Basel II).",
     ],
