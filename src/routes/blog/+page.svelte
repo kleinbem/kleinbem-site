@@ -17,11 +17,12 @@
 <section class="mx-auto max-w-3xl px-6 pt-16 pb-12">
 	<h1 class="text-3xl font-semibold tracking-tight text-heading sm:text-4xl">Blog</h1>
 	<p class="mt-4 max-w-2xl text-[15px] leading-relaxed text-muted">
-		Notes on infrastructure, platform engineering, and building things that stay up.
+		Bare-metal benchmarks, constrained-hardware local LLM inference, and declarative Linux/NixOS
+		engineering notes.
 	</p>
 
 	<ol class="mt-10 space-y-6">
-		{#each data.posts as post}
+		{#each data.posts as post (post.slug)}
 			<li>
 				<a
 					href={`/blog/${post.slug}`}

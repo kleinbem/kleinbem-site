@@ -5,7 +5,13 @@ import type { RequestHandler } from './$types';
 import { site } from '#lib/data/site.js';
 import { links } from '#lib/data/links.js';
 import { services, faqs } from '#lib/data/services.js';
-import { experience, skills } from '#lib/data/experience.js';
+import {
+	certifications,
+	education,
+	experience,
+	languages,
+	skills
+} from '#lib/data/experience.js';
 
 export const prerender = false;
 
@@ -66,7 +72,7 @@ function callTool(name: string): unknown {
 		case 'get_services':
 			return { services, faqs };
 		case 'get_experience':
-			return { experience, skills };
+			return { experience, skills, education, certifications, languages };
 		case 'get_links':
 			return { links: links.filter((l) => !l.url.includes('your-handle')) };
 		default:

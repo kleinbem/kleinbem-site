@@ -17,7 +17,7 @@
 
 <div>
   <div class="mb-4 flex flex-wrap gap-2">
-    {#each categories as cat}
+    {#each categories as cat (cat)}
       <button
         type="button"
         aria-pressed={active === cat}
@@ -42,7 +42,7 @@
           href={link.url}
           class="group block rounded-xl bg-surface px-4 py-3 shadow-elevation-1 transition-shadow hover:shadow-elevation-2"
           target={isExternal(link.url) ? "_blank" : undefined}
-          rel={isExternal(link.url) ? "noopener noreferrer" : undefined}
+          rel={isExternal(link.url) ? "me noopener noreferrer" : undefined}
         >
           <span class="flex items-center gap-1.5 text-sm font-medium text-heading">
             {link.label}
