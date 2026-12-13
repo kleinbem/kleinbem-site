@@ -19,7 +19,7 @@
 - [Home](https://www.kleinbem.dev/): profile, skills, links hub, and contact details
 - [Services](https://www.kleinbem.dev/services): consulting service offerings, deliverables, and FAQs
 - [Experience](https://www.kleinbem.dev/experience): full career history (KLEINBEM, Accenture CIO Dublin, Accenture Zurich & Vienna, ARWAG), education, certifications, and skills
-- [Blog](https://www.kleinbem.dev/blog): engineering write-ups, including [Running 32B Dense and 30B MoE Models on an 8 GB Jetson Orin Nano with Stock llama.cpp](https://www.kleinbem.dev/blog/layerstream-orin-nano-benchmarks)
+- [Blog](https://www.kleinbem.dev/blog): engineering write-ups, including [Running 32B Dense and 30B MoE Models on an 8 GB Jetson Orin Nano with Stock llama.cpp](https://www.kleinbem.dev/blog/layerstream-orin-nano-benchmarks) and [Distilling a 35B MoE Mesh Into a 2.53 GiB 4B Model on an 8 GB Jetson Orin Nano](https://www.kleinbem.dev/blog/mesh-distill-plugin-orin-nano)
 - [Privacy Policy](https://www.kleinbem.dev/privacy)
 - [Impressum](https://www.kleinbem.dev/impressum)
 
