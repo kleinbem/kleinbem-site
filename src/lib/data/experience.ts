@@ -24,16 +24,16 @@ export type CertificationEntry = {
 
 export const experience: Role[] = [
   {
-    title: "Principal Systems & Local AI Engineer",
+    title: "Principal Systems & AI Infrastructure Engineer",
     org: "KLEINBEM · Open Source (Mesh-LLM / Nixpkgs)",
     period: "Sep 2024 — Present",
     summary:
-      "Independent engineering and consulting at KLEINBEM (launched Jan 2026 following dedicated local-AI and systems R&D from Sep 2024): shipping edge LLM runtimes, reproducible benchmarks, and declarative NixOS fleet tooling.",
+      "Independent systems and AI infrastructure engineering at KLEINBEM (launched Jan 2026 following dedicated local-AI and systems R&D from Sep 2024): shipping edge LLM runtimes, reproducible hardware benchmarks, and declarative Linux/NixOS fleet tooling.",
     highlights: [
-      "Built layerstream-plugin (Rust/C++): out-of-core GGUF streaming on stock llama.cpp (CUDA/Vulkan/Metal, sparse MoE + TinyLFU cache, speculative verification, 0 MB idle VRAM, PyO3 & napi-rs bindings) verified across 130+ bare-metal Jetson Orin Nano INA3221 energy runs (4.6 J/tok vs 288 J/tok AirLLM).",
-      "Built mesh-distill-plugin (Rust): idle-GPU Mixture-of-Agents distillation engine & Mesh-LLM v3 plugin with instant SIGKILL inference preemption (0 MB idle VRAM), deterministic SQLite/jq execution verification, and #3298 worker-draft DPO mining — achieving 18x strict pass rate (1/50 -> 18/50) and 63.2% teacher-gap closure on an 8 GB Orin Nano.",
-      "Contributed 75 merged PRs across Mesh-LLM (70, incl. #3298 MoA capture) and Skippy (5) covering plugin runtime, exclusive_gpu handoff, cross-platform reliability, and NixOS packaging; listed contributor on the AAIF Sandbox proposal.",
-      "Nixpkgs maintainer (maintainers.kleinbem, 17 merged PRs): packaged mesh-llm, skippy-native-runtime, nixos/mesh-llm, pi-acp, and co-maintain buzz-cli; upstream llama.cpp contributor (#30981 merged; #32893 & #32951 open for zero-patch tensor/KV hooks).",
+      "Built layerstream-plugin (Rust/C++): out-of-core GGUF streaming on stock llama.cpp (CUDA/Vulkan/Metal, sparse MoE + TinyLFU cache, speculative verification, 0 MB idle VRAM, PyO3 & napi-rs bindings) verified on bare-metal 8 GB Jetson Orin Nano hardware with INA3221 energy telemetry.",
+      "Built mesh-distill-plugin (Rust): idle-GPU Mixture-of-Agents distillation engine & Mesh-LLM v3 plugin with instant SIGKILL inference preemption (0 MB idle VRAM), deterministic SQLite/jq execution verification, and worker-draft DPO mining.",
+      "Active contributor to Mesh-LLM and Skippy covering plugin runtime, exclusive_gpu handoff, MoA distillation capture, cross-platform reliability, and NixOS packaging; listed contributor on the AAIF Sandbox proposal.",
+      "Nixpkgs package maintainer (maintainers.kleinbem): packaged and maintain mesh-llm, skippy-native-runtime, nixos/mesh-llm, pi-acp, and co-maintain buzz-cli; upstream llama.cpp contributor enabling zero-patch out-of-core execution.",
       "Published reproducible evaluation suites and interactive Hugging Face Spaces (hf-bench, asr-to-tool-bench), zero-GPU Mesh-LLM test harness (mesh-dev-plugin), local Linux meeting copilot (meet-cue), and declarative NixOS fleet tools (nix-gantry, nix-detour, cadre, revue, attic-ui, coderabbit-steward).",
     ],
   },
