@@ -1,11 +1,11 @@
 # Martin Kleinberger
 
-> Systems & Local AI Engineer · Declarative Infrastructure. Building open-source edge LLM
-> inference (`layerstream-plugin`), reproducible AI benchmarks (`hf-bench`, `asr-to-tool-bench`),
-> and declarative Linux/NixOS systems. Active contributor to Mesh-LLM and Nixpkgs maintainer,
-> backed by 20+ years of enterprise architecture, multi-cloud platform engineering, and security
-> delivery across 6 countries in Europe and Asia (Austria, Switzerland, Germany, Portugal,
-> the Philippines, and Ireland).
+> Principal Systems & AI Infrastructure Engineer. Building open-source local LLM
+> inference (`layerstream-plugin`, `mesh-distill-plugin`), reproducible hardware benchmarks
+> (`hf-bench`, `asr-to-tool-bench`), and declarative Linux/NixOS platforms. Active contributor
+> to Mesh-LLM and Nixpkgs maintainer, backed by 20+ years of international enterprise
+> architecture, multi-cloud platform engineering, and security delivery across 6 countries
+> in Europe and Asia (Austria, Switzerland, Germany, Portugal, the Philippines, and Ireland).
 
 ## Consulting Services & Capabilities
 
