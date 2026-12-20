@@ -145,7 +145,7 @@
 	{#if articleJsonLd}
 		{@html `<script type="application/ld+json">${ldJson(articleJsonLd)}</script>`}
 	{/if}
-	{#each extraSchemas as schema}
+	{#each extraSchemas as schema (schema)}
 		{@html `<script type="application/ld+json">${ldJson(schema)}</script>`}
 	{/each}
 </svelte:head>

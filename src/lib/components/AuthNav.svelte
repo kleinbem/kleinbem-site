@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Attachment } from "svelte/attachments";
   import { browser } from "$app/env";
   import { page } from "$app/state";
 
@@ -44,14 +45,27 @@
       : "/auth/login",
   );
 
+  const closeOnOutsideClick: Attachment<HTMLDivElement> = (node) => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (open && !node.contains(e.target as Node)) open = false;
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  };
+
   const menuClass = "absolute right-0 mt-2 w-48 rounded-xl bg-surface-high p-1.5 shadow-elevation-2";
   const itemClass =
     "block w-full rounded-lg px-3 py-2 text-left text-sm text-fg transition-colors hover:bg-surface disabled:opacity-50";
 </script>
 
-<div class="relative">
+<svelte:window onkeydown={(e) => e.key === "Escape" && (open = false)} />
+
+<div class="relative" {@attach closeOnOutsideClick}>
   {#if pending}
-    <span class="px-3 py-1.5 text-sm text-muted">…</span>
+    <span
+      class="inline-block h-8 w-[4.5rem] animate-pulse rounded-full bg-surface-high/60"
+      aria-hidden="true"
+    ></span>
   {:else if user}
     <button
       type="button"

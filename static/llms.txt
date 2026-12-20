@@ -32,10 +32,13 @@ no HTML to parse. All are public, read-only, unauthenticated GET endpoints.
 - [Profile](https://www.kleinbem.dev/api/profile): name, role, tagline, bio, email, location, links
 - [Services](https://www.kleinbem.dev/api/services): consulting service offerings, deliverables, and FAQs
 - [Experience](https://www.kleinbem.dev/api/experience): full work history, skills, education, certifications, and languages
+- [Blog index](https://www.kleinbem.dev/api/blog): published blog posts (`?slug=<slug>` includes full Markdown)
+- [Blog Markdown](https://www.kleinbem.dev/blog/layerstream-orin-nano-benchmarks.md): append `.md` to any `/blog/<slug>` URL for raw Markdown
+- [RSS feed](https://www.kleinbem.dev/rss.xml): RSS 2.0 feed of published blog posts
 - [Links](https://www.kleinbem.dev/api/profile): external developer & professional profile graph
 - [MCP server](https://www.kleinbem.dev/api/mcp): Model Context Protocol endpoint
   (JSON-RPC 2.0 over HTTP POST) exposing `get_profile`, `get_services`,
-  `get_experience`, and `get_links` tools
+  `get_experience`, `get_links`, `get_blog_posts`, and `get_blog_post` tools
 
 ## Profiles & Contact
 

@@ -21,7 +21,7 @@
 
 	{#if courses.length > 0}
 	<div class="mt-10 grid gap-4">
-		{#each courses as course}
+		{#each courses as course (course.title)}
 			<article class="rounded-xl bg-surface p-6 shadow-elevation-1 transition-shadow hover:shadow-elevation-2">
 				<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 					<h2 class="font-medium text-heading">{course.title}</h2>
