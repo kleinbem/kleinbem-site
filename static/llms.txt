@@ -3,8 +3,8 @@
 > Principal Systems & AI Infrastructure Engineer. Unlocking constrained and idle hardware for
 > open-weight LLM inference (`layerstream-plugin`), idle-GPU post-training (`mesh-distill-plugin`),
 > reproducible quality and `J/tok` energy benchmarks (`hf-bench`, `asr-to-tool-bench`), and
-> declarative Linux/NixOS platforms (`nix-gantry`, `nix-detour`, `nix-surveyor`). Active contributor
-> to Mesh-LLM and Nixpkgs maintainer, backed by 20+ years of international enterprise
+> declarative Linux/NixOS platforms (`nix-gantry`, `nix-detour`, `nix-surveyor`). Mesh-LLM and
+> Nixpkgs maintainer, backed by 20+ years of international enterprise
 > architecture, multi-cloud platform engineering, and security delivery across 6 countries
 > in Europe and Asia (Austria, Switzerland, Germany, Portugal, the Philippines, and Ireland).
 
