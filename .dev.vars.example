@@ -1,4 +1,4 @@
-# Copy to .dev.vars (gitignored) for local `vite dev` / `wrangler pages dev`;
+# Copy to .dev.vars (gitignored) for local `vite dev` / `vite preview`;
 # adapter-cloudflare's platform proxy exposes it through `cloudflare:workers`' env.
 #
 # AUTH_SITE_ORIGIN: only for testing the real OIDC round trip locally, which also

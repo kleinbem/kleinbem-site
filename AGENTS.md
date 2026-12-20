@@ -6,7 +6,7 @@ mode the way Astro's CLI had. Use the harness's own background-process tooling
 reaching for a bespoke daemon pattern.
 
 `npm run check` runs `web-config check` + `svelte-kit sync` + `svelte-check` (type errors across the
-whole project). `npx wrangler pages dev .svelte-kit/cloudflare` after `npm run build`
+whole project). `npm run preview` after `npm run build`
 gives closer production parity (real Workers runtime, real `cloudflare:workers` `env`)
 when testing anything that touches Cloudflare bindings or the auth flow (copy `.dev.vars.example`
 to `.dev.vars` for local auth/Turnstile secrets).
