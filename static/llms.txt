@@ -1,15 +1,16 @@
 # Martin Kleinberger
 
-> Principal Systems & AI Infrastructure Engineer. Building open-source local LLM
-> inference (`layerstream-plugin`, `mesh-distill-plugin`), reproducible hardware benchmarks
-> (`hf-bench`, `asr-to-tool-bench`), and declarative Linux/NixOS platforms. Active contributor
+> Principal Systems & AI Infrastructure Engineer. Unlocking constrained and idle hardware for
+> open-weight LLM inference (`layerstream-plugin`), idle-GPU post-training (`mesh-distill-plugin`),
+> reproducible quality and `J/tok` energy benchmarks (`hf-bench`, `asr-to-tool-bench`), and
+> declarative Linux/NixOS platforms (`nix-gantry`, `nix-detour`, `nix-surveyor`). Active contributor
 > to Mesh-LLM and Nixpkgs maintainer, backed by 20+ years of international enterprise
 > architecture, multi-cloud platform engineering, and security delivery across 6 countries
 > in Europe and Asia (Austria, Switzerland, Germany, Portugal, the Philippines, and Ireland).
 
 ## Consulting Services & Capabilities
 
-- **Local AI, Edge Inference & Benchmarking**: Production engineering for private, hardware-efficient LLM deployment — out-of-core inference (`llama.cpp`, Mesh-LLM, Skippy, CUDA/Vulkan/Metal), reproducible quantization & KL-divergence / power benchmarking, custom Rust/Python/TypeScript plugins, and hermetic Nix packaging.
+- **Local AI, Edge Inference & Benchmarking**: Production engineering for private, gatekeeper-free open-weight LLM deployment — out-of-core inference (`llama.cpp`, Mesh-LLM, Skippy, CUDA/Vulkan/Metal), idle-GPU post-training/distillation, reproducible quantization & KL-divergence / `J/tok` electricity-cost benchmarking, custom Rust/Python/TypeScript plugins, and hermetic Nix packaging.
 - **Infrastructure Automation & Declarative Systems**: Declarative NixOS and Linux fleet configurations, modular OpenTofu / Terraform IaC, hermetic CI/CD pipelines, and deterministic disaster recovery workflows.
 - **Platform & DevOps Consulting**: Container fleet architectures, GitOps continuous deployment, encrypted secrets management (SOPS, age, hardware-backed keys), and observability.
 - **Migration & Modernization**: Legacy Linux to declarative NixOS migrations, cloud-to-hybrid or bare-metal repatriation, zero-trust mesh networking (NetBird, WireGuard, Cloudflare), and system hardening.
