@@ -12,6 +12,10 @@ updates:
       # (upstream: sveltejs/language-tools#3063). Drop once both are out.
       - dependency-name: typescript
         versions: [">= 7"]
+      # 9 removed Pages support, which the site deploys to. Moving to
+      # Workers (adapter 10) is planned in tracking: kleinbem/kleinbem-site#89.
+      - dependency-name: "@sveltejs/adapter-cloudflare"
+        update-types: ["version-update:semver-major"]
     cooldown:
       default-days: 7
       semver-minor-days: 7
