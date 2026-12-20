@@ -34,6 +34,7 @@
 <svelte:head>
 	<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 	<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+	<link rel="alternate" type="application/rss+xml" title={`${site.name} — Blog`} href="/rss.xml" />
 	<meta name="theme-color" content="#ffffff" />
 	<meta name="color-scheme" content="light dark" />
 
@@ -76,7 +77,7 @@
 				     testing at a real narrow width). Active-item pill mirrors
 				     M3's NavigationBar/Rail "active indicator" pattern. -->
 				<nav class="hidden items-center gap-1 text-sm sm:flex">
-					{#each nav as item}
+					{#each nav as item (item.href)}
 						<a
 							href={item.href}
 							aria-current={isActive(item.href) ? 'page' : undefined}
@@ -108,7 +109,7 @@
 						</svg>
 					</summary>
 					<div class="absolute right-0 top-full z-50 mt-2 w-52 rounded-xl bg-surface-high p-1.5 shadow-elevation-2">
-						{#each nav as item}
+						{#each nav as item (item.href)}
 							<a
 								href={item.href}
 								aria-current={isActive(item.href) ? 'page' : undefined}

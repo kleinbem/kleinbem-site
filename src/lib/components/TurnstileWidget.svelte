@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import type { Attachment } from "svelte/attachments";
 
   let { onToken }: { onToken: (token: string) => void } = $props();
-  let container: HTMLDivElement;
 
   // Not a secret — Turnstile sitekeys are meant to ship in page source, same
   // as the Cloudflare Web Analytics token in Layout.astro. Provisioned by
@@ -37,7 +36,7 @@
     });
   }
 
-  onMount(() => {
+  const mountTurnstile: Attachment<HTMLDivElement> = (container) => {
     let widgetId: string | undefined;
     let cancelled = false;
     loadScript()
@@ -46,7 +45,7 @@
         const turnstile = (window as unknown as { turnstile: any }).turnstile;
         widgetId = turnstile.render(container, {
           sitekey: SITE_KEY,
-          callback: onToken,
+          callback: (token: string) => onToken(token),
           "expired-callback": () => onToken(""),
           "error-callback": () => onToken(""),
         });
@@ -57,7 +56,7 @@
       const turnstile = (window as unknown as { turnstile?: any }).turnstile;
       if (widgetId && turnstile) turnstile.remove(widgetId);
     };
-  });
+  };
 </script>
 
-<div bind:this={container}></div>
+<div {@attach mountTurnstile}></div>

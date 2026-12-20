@@ -17,6 +17,32 @@
 			console.error('contact form status check failed', err);
 		}
 	});
+	const featured = [
+		{
+			title: 'layerstream-plugin',
+			metric: '32B on 8 GB · 0 MiB swap',
+			summary:
+				'Zero-patch O_DIRECT layer streaming and TinyLFU MoE caching for stock llama.cpp, measured across 130 INA3221 hardware power runs on Jetson Orin Nano.',
+			href: '/blog/layerstream-orin-nano-benchmarks',
+			cta: 'Read benchmarks'
+		},
+		{
+			title: 'mesh-distill-plugin',
+			metric: '18× pass rate · 2.53 GiB',
+			summary:
+				'Pure-Rust Mesh-LLM v3 trainer distilling a 35B MoE mesh into a local 4B GGUF with 0 MB idle VRAM and instant inference preemption.',
+			href: '/blog/mesh-distill-plugin-orin-nano',
+			cta: 'Read write-up'
+		},
+		{
+			title: 'Declarative NixOS & Fleet IaC',
+			metric: 'NixOS · OpenTofu · Rust',
+			summary:
+				'Production platform engineering, edge inference deployment, and declarative Linux fleet tooling (nix-gantry, nix-detour, nix-surveyor).',
+			href: '/services',
+			cta: 'Explore services'
+		}
+	];
 </script>
 
 <Seo />
@@ -70,6 +96,30 @@
 				</li>
 			{/each}
 		</ul>
+	</div>
+</section>
+
+<section class="mx-auto max-w-3xl px-6 pt-12 pb-4">
+	<div class="mb-5 flex items-baseline justify-between">
+		<h2 class="font-mono text-xs uppercase tracking-[0.2em] text-muted">Selected Work</h2>
+		<a href="/blog" class="text-xs text-muted transition-colors hover:text-heading">All posts &rarr;</a>
+	</div>
+	<div class="grid gap-4 sm:grid-cols-3">
+		{#each featured as item (item.title)}
+			<a
+				href={item.href}
+				class="group flex flex-col justify-between rounded-xl bg-surface p-5 shadow-elevation-1 transition-shadow hover:shadow-elevation-2"
+			>
+				<div>
+					<p class="font-mono text-[11px] text-accent">{item.metric}</p>
+					<h3 class="mt-1.5 font-medium text-heading group-hover:text-accent">{item.title}</h3>
+					<p class="mt-2 text-xs leading-relaxed text-muted">{item.summary}</p>
+				</div>
+				<span class="mt-4 text-xs font-medium text-muted transition-colors group-hover:text-heading">
+					{item.cta} &rarr;
+				</span>
+			</a>
+		{/each}
 	</div>
 </section>
 

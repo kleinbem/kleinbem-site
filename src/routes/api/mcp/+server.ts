@@ -4,6 +4,7 @@
 import type { RequestHandler } from './$types';
 import { site } from '#lib/data/site.js';
 import { links } from '#lib/data/links.js';
+import { getPost, getPosts } from '#lib/blog/index.js';
 import { services, faqs } from '#lib/data/services.js';
 import {
 	certifications,
@@ -54,29 +55,80 @@ const TOOLS = [
 		description:
 			"Get links to Martin Kleinberger's professional profiles and social accounts (GitHub, X, Substack, etc).",
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+	},
+	{
+		name: 'get_blog_posts',
+		description:
+			"List Martin Kleinberger's published blog posts with slug, title, description, pubDate, and URLs.",
+		inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+	},
+	{
+		name: 'get_blog_post',
+		description: "Get the full Markdown content and metadata of a blog post by slug.",
+		inputSchema: {
+			type: 'object',
+			properties: {
+				slug: { type: 'string', description: 'Post slug from get_blog_posts.' }
+			},
+			required: ['slug'],
+			additionalProperties: false
+		}
 	}
 ] as const;
 
-function callTool(name: string): unknown {
+function callTool(
+	name: string,
+	args: Record<string, unknown>
+): { data: unknown; isError?: boolean } {
 	switch (name) {
 		case 'get_profile':
 			return {
-				name: site.name,
-				role: site.role,
-				tagline: site.tagline,
-				bio: site.bio.replace(/\s+/g, ' ').trim(),
-				email: site.email,
-				location: site.location,
-				url: 'https://www.kleinbem.dev'
+				data: {
+					name: site.name,
+					role: site.role,
+					tagline: site.tagline,
+					bio: site.bio.replace(/\s+/g, ' ').trim(),
+					email: site.email,
+					location: site.location,
+					url: 'https://www.kleinbem.dev'
+				}
 			};
 		case 'get_services':
-			return { services, faqs };
+			return { data: { services, faqs } };
 		case 'get_experience':
-			return { experience, skills, education, certifications, languages };
+			return { data: { experience, skills, education, certifications, languages } };
 		case 'get_links':
-			return { links: links.filter((l) => !l.url.includes('your-handle')) };
+			return { data: { links: links.filter((l) => !l.url.includes('your-handle')) } };
+		case 'get_blog_posts':
+			return {
+				data: {
+					posts: getPosts().map((p) => ({
+						slug: p.slug,
+						title: p.title,
+						description: p.description,
+						pubDate: p.pubDate.toISOString(),
+						url: `https://www.kleinbem.dev/blog/${p.slug}`,
+						markdownUrl: `https://www.kleinbem.dev/blog/${p.slug}.md`
+					}))
+				}
+			};
+		case 'get_blog_post': {
+			const slug = typeof args.slug === 'string' ? args.slug : '';
+			const post = slug ? getPost(slug) : undefined;
+			if (!post) return { data: { error: `Unknown blog post slug: ${slug}` }, isError: true };
+			return {
+				data: {
+					slug: post.slug,
+					title: post.title,
+					description: post.description,
+					pubDate: post.pubDate.toISOString(),
+					url: `https://www.kleinbem.dev/blog/${post.slug}`,
+					markdown: post.markdown
+				}
+			};
+		}
 		default:
-			return undefined;
+			return { data: undefined };
 	}
 }
 
@@ -155,10 +207,14 @@ export const POST: RequestHandler = async ({ request }) => {
 					? new Response(null, { status: 202, headers: CORS_HEADERS })
 					: jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
 			}
-			const data = callTool(tool.name);
+			const args =
+				params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+					? (params.arguments as Record<string, unknown>)
+					: {};
+			const { data, isError } = callTool(tool.name, args);
 			return jsonRpcResult(id, {
 				content: [{ type: 'text', text: JSON.stringify(data) }],
-				isError: false
+				isError: Boolean(isError)
 			});
 		}
 

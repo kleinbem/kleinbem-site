@@ -71,7 +71,7 @@
           onblur={field.handleBlur}
           oninput={(e) => field.handleChange(e.currentTarget.value)}
         />
-        {#each field.state.meta.errors as error}
+        {#each field.state.meta.errors as error (error)}
           <p class="mt-1 text-xs text-red-500">{error}</p>
         {/each}
       </div>
@@ -97,7 +97,7 @@
           onblur={field.handleBlur}
           oninput={(e) => field.handleChange(e.currentTarget.value)}
         />
-        {#each field.state.meta.errors as error}
+        {#each field.state.meta.errors as error (error)}
           <p class="mt-1 text-xs text-red-500">{error}</p>
         {/each}
       </div>
@@ -122,7 +122,7 @@
           onblur={field.handleBlur}
           oninput={(e) => field.handleChange(e.currentTarget.value)}
         ></textarea>
-        {#each field.state.meta.errors as error}
+        {#each field.state.meta.errors as error (error)}
           <p class="mt-1 text-xs text-red-500">{error}</p>
         {/each}
       </div>

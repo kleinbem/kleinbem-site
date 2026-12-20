@@ -7,6 +7,7 @@ export type BlogPost = {
 	description: string;
 	pubDate: Date;
 	draft: boolean;
+	markdown: string;
 	html: string;
 };
 
@@ -33,6 +34,7 @@ function parsePost(slug: string, raw: string): BlogPost {
 		description: data.description,
 		pubDate,
 		draft: data.draft === true,
+		markdown: content.trim(),
 		html: marked.parse(content, { async: false }) as string
 	};
 }
