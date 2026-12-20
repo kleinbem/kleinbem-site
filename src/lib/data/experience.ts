@@ -28,13 +28,13 @@ export const experience: Role[] = [
     org: "KLEINBEM · Open Source (Mesh-LLM / Nixpkgs)",
     period: "Sep 2024 — Present",
     summary:
-      "Independent systems and AI infrastructure engineering at KLEINBEM (launched Jan 2026 following dedicated local-AI and systems R&D from Sep 2024): shipping edge LLM runtimes, reproducible hardware benchmarks, and declarative Linux/NixOS fleet tooling.",
+      "Independent systems and AI infrastructure engineering at KLEINBEM (launched Jan 2026 following dedicated local-AI and systems R&D from Sep 2024): unlocking constrained and idle GPUs for open-weight LLM inference, idle-GPU post-training, reproducible energy/quality benchmarks, and declarative Linux/NixOS fleet tooling.",
     highlights: [
-      "Built layerstream-plugin (Rust/C++): out-of-core GGUF streaming on stock llama.cpp (CUDA/Vulkan/Metal, sparse MoE + TinyLFU cache, speculative verification, 0 MB idle VRAM, PyO3 & napi-rs bindings) verified on bare-metal 8 GB Jetson Orin Nano hardware with INA3221 energy telemetry.",
-      "Built mesh-distill-plugin (Rust): idle-GPU Mixture-of-Agents distillation engine & Mesh-LLM v3 plugin with instant SIGKILL inference preemption (0 MB idle VRAM), deterministic SQLite/jq execution verification, and worker-draft DPO mining.",
-      "Active contributor to Mesh-LLM and Skippy covering plugin runtime, exclusive_gpu handoff, MoA distillation capture, cross-platform reliability, and NixOS packaging; listed contributor on the AAIF Sandbox proposal.",
+      "Built layerstream-plugin (Rust/C++): out-of-core GGUF streaming on stock llama.cpp (CUDA/Vulkan/Metal, sparse MoE + TinyLFU cache, speculative verification, 0 MB idle VRAM, PyO3 & napi-rs bindings), unlocking 8 GB hardware for 14B–32B and 30B MoE open-weight models with bare-metal J/tok electricity-cost telemetry.",
+      "Built mesh-distill-plugin (Rust): idle-GPU post-training and Mixture-of-Agents distillation plugin for Mesh-LLM with instant SIGKILL inference preemption (0 MB idle VRAM), deterministic SQLite/jq execution verification, and worker-draft DPO mining.",
+      "Active contributor to Mesh-LLM and Skippy covering plugin runtime, exclusive_gpu handoff, post-training capture, cross-platform reliability, and NixOS packaging; listed contributor on the AAIF Sandbox proposal.",
       "Nixpkgs package maintainer (maintainers.kleinbem): packaged and maintain mesh-llm, skippy-native-runtime, nixos/mesh-llm, pi-acp, and co-maintain buzz-cli; upstream llama.cpp contributor enabling zero-patch out-of-core execution.",
-      "Published reproducible evaluation suites and interactive Hugging Face Spaces (hf-bench, asr-to-tool-bench), zero-GPU Mesh-LLM test harness (mesh-dev-plugin), local Linux meeting copilot (meet-cue), and declarative NixOS fleet tools (nix-gantry, nix-detour, cadre, revue, attic-ui, coderabbit-steward).",
+      "Published reproducible quality and J/tok energy evaluation suites (hf-bench, asr-to-tool-bench), zero-GPU Mesh-LLM resilience harness (mesh-dev-plugin), local Linux meeting copilot (meet-cue), and declarative NixOS fleet tools (nix-gantry, nix-detour, nix-surveyor, cadre, revue, attic-ui, coderabbit-steward).",
     ],
   },
   {

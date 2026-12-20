@@ -16,10 +16,10 @@ export const services: Service[] = [
     id: "local-ai-edge-inference",
     title: "Local AI, Edge Inference & Benchmarking",
     description:
-      "Production engineering for private, hardware-efficient LLM deployment — from constrained edge GPUs and NixOS hosts to distributed Mesh-LLM setups and reproducible evaluation pipelines.",
+      "Production engineering for private, gatekeeper-free open-weight LLM deployment — unlocking constrained and idle GPUs, distributed Mesh-LLM inference, idle-GPU post-training, and reproducible energy/quality evaluation pipelines.",
     deliverables: [
-      "Local & out-of-core inference deployment (llama.cpp, Mesh-LLM, Skippy, CUDA/Vulkan/Metal)",
-      "Reproducible quantization, KL-divergence quality, and power/throughput benchmarking",
+      "Local & out-of-core open-weight inference deployment (llama.cpp, Mesh-LLM, Skippy, CUDA/Vulkan/Metal)",
+      "Idle-GPU post-training/distillation and reproducible KL-divergence & J/tok electricity-cost benchmarking",
       "Custom Rust/Python/TypeScript inference plugins and MCP/ACP agent integrations",
       "Hermetic Nix packaging and sandboxed execution for private AI workloads",
     ],
