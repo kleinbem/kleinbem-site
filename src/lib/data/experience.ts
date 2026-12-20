@@ -32,7 +32,7 @@ export const experience: Role[] = [
     highlights: [
       "Built layerstream-plugin (Rust/C++): out-of-core GGUF streaming on stock llama.cpp (CUDA/Vulkan/Metal, sparse MoE + TinyLFU cache, speculative verification, 0 MB idle VRAM, PyO3 & napi-rs bindings), unlocking 8 GB hardware for 14B–32B and 30B MoE open-weight models with bare-metal J/tok electricity-cost telemetry.",
       "Built mesh-distill-plugin (Rust): idle-GPU post-training and Mixture-of-Agents distillation plugin for Mesh-LLM with instant SIGKILL inference preemption (0 MB idle VRAM), deterministic SQLite/jq execution verification, and worker-draft DPO mining.",
-      "Active contributor to Mesh-LLM and Skippy covering plugin runtime, exclusive_gpu handoff, post-training capture, cross-platform reliability, and NixOS packaging; listed contributor on the AAIF Sandbox proposal.",
+      "Mesh-LLM maintainer and Skippy contributor covering plugin runtime, exclusive_gpu handoff, post-training capture, cross-platform reliability, and NixOS packaging; listed on the AAIF Sandbox proposal.",
       "Nixpkgs package maintainer (maintainers.kleinbem): packaged and maintain mesh-llm, skippy-native-runtime, nixos/mesh-llm, pi-acp, and co-maintain buzz-cli; upstream llama.cpp contributor enabling zero-patch out-of-core execution.",
       "Published reproducible quality and J/tok energy evaluation suites (hf-bench, asr-to-tool-bench), zero-GPU Mesh-LLM resilience harness (mesh-dev-plugin), local Linux meeting copilot (meet-cue), and declarative NixOS fleet tools (nix-gantry, nix-detour, nix-surveyor, cadre, revue, attic-ui, coderabbit-steward).",
     ],
