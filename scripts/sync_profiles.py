@@ -30,6 +30,7 @@ from typing import Final
 SITE_URL: Final[str] = "https://www.kleinbem.dev"
 BLOG_LAYERSTREAM: Final[str] = f"{SITE_URL}/blog/layerstream-orin-nano-benchmarks"
 BLOG_DISTILL: Final[str] = f"{SITE_URL}/blog/mesh-distill-plugin-orin-nano"
+GITHUB_HOST: Final[str] = "github.com"
 GITHUB_COMPANY: Final[str] = "@kleinbem-dev"
 GITHUB_BIO: Final[str] = (
     "Systems & AI infrastructure engineer: open-weight LLM inference & "
@@ -69,6 +70,7 @@ class SsotProfile:
     """Canonical profile metadata loaded from src/lib/data/{site,links}.ts."""
 
     name: str
+    github_login: str
     site_url: str
     twitter_username: str
     github_company: str
@@ -81,6 +83,7 @@ class HfRepoSpec:
     """A public Hugging Face repository owned by kleinbem."""
 
     repo_type: str
+    api_plural: str
     repo_id: str
 
 
@@ -127,9 +130,11 @@ def _fetch_json(url: str, *, timeout_s: float = 10.0) -> object:
 def load_ssot(repo_root: Path) -> SsotProfile:
     """Load canonical profile values from TypeScript SSOT modules via Node 22."""
     data_dir = (repo_root / "src" / "lib" / "data").resolve()
+    site_uri_js = json.dumps((data_dir / "site.ts").as_uri())
+    links_uri_js = json.dumps((data_dir / "links.ts").as_uri())
     node_code = (
-        f"import {{ site }} from 'file://{data_dir}/site.ts';"
-        f"import {{ links }} from 'file://{data_dir}/links.ts';"
+        f"import {{ site }} from {site_uri_js};"
+        f"import {{ links }} from {links_uri_js};"
         "console.log(JSON.stringify({ site, links }));"
     )
     proc = subprocess.run(
@@ -157,6 +162,11 @@ def load_ssot(repo_root: Path) -> SsotProfile:
         ):
             link_by_label[item["label"]] = item["url"]
 
+    gh_url = link_by_label.get("GitHub", "https://github.com/kleinbem")
+    github_login = gh_url.rstrip("/").rsplit("/", maxsplit=1)[-1]
+    if not github_login:
+        raise ValueError(f"Cannot parse GitHub login from {gh_url!r}")
+
     x_url = link_by_label.get("X / Twitter", "https://x.com/kleinbem")
     twitter_username = x_url.rstrip("/").rsplit("/", maxsplit=1)[-1].removeprefix("@")
 
@@ -170,6 +180,7 @@ def load_ssot(repo_root: Path) -> SsotProfile:
 
     return SsotProfile(
         name=name,
+        github_login=github_login,
         site_url=SITE_URL,
         twitter_username=twitter_username,
         github_company=GITHUB_COMPANY,
@@ -183,18 +194,44 @@ def _norm_url(url: str) -> str:
     return norm.replace("://twitter.com/", "://x.com/")
 
 
+def _gh_api(
+    args: Sequence[str], *, stdin_text: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Invoke `gh api` pinned explicitly to github.com."""
+    return subprocess.run(
+        ["gh", "api", "--hostname", GITHUB_HOST, *args],
+        input=stdin_text,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
 def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
     """Audit or patch GitHub /user and /user/social_accounts via gh CLI."""
     if shutil.which("gh") is None:
         print("[github] SKIP: `gh` CLI not found on PATH")
         return 0
 
-    soc_proc = subprocess.run(
-        ["gh", "api", "/user/social_accounts"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    # Verify authenticated identity against canonical SSOT owner before any write.
+    id_proc = _gh_api(["/user"])
+    if id_proc.returncode != 0:
+        print(f"[github] WARN: cannot read /user ({id_proc.stderr.strip()})")
+        return 1
+
+    user_data = json.loads(id_proc.stdout)
+    if not isinstance(user_data, dict):
+        raise TypeError("Unexpected /user payload")
+
+    actual_login = str(user_data.get("login") or "")
+    if actual_login.lower() != ssot.github_login.lower():
+        print(
+            f"[github] ERROR: authenticated as {actual_login!r}, "
+            f"expected {ssot.github_login!r}; refusing to sync"
+        )
+        return 1
+
+    soc_proc = _gh_api(["/user/social_accounts"])
     if soc_proc.returncode != 0:
         print(
             f"[github] WARN: cannot read /user/social_accounts ({soc_proc.stderr.strip()})"
@@ -212,6 +249,7 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
     to_remove = [orig for norm, orig in current_norm.items() if norm not in want_norm]
     to_add = [orig for norm, orig in want_norm.items() if norm not in current_norm]
 
+    socials_updated = False
     if not to_remove and not to_add:
         print("[github] OK: /user/social_accounts match SSOT")
     elif not apply:
@@ -221,12 +259,9 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
             print(f"[github] DRIFT social_accounts missing: {to_add}")
     else:
         if to_remove:
-            del_proc = subprocess.run(
-                ["gh", "api", "-X", "DELETE", "/user/social_accounts", "--input", "-"],
-                input=json.dumps({"account_urls": to_remove}),
-                check=False,
-                capture_output=True,
-                text=True,
+            del_proc = _gh_api(
+                ["-X", "DELETE", "/user/social_accounts", "--input", "-"],
+                stdin_text=json.dumps({"account_urls": to_remove}),
             )
             if del_proc.returncode != 0:
                 print(
@@ -235,12 +270,9 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
                 )
                 return 1
         if to_add:
-            add_proc = subprocess.run(
-                ["gh", "api", "-X", "POST", "/user/social_accounts", "--input", "-"],
-                input=json.dumps({"account_urls": to_add}),
-                check=False,
-                capture_output=True,
-                text=True,
+            add_proc = _gh_api(
+                ["-X", "POST", "/user/social_accounts", "--input", "-"],
+                stdin_text=json.dumps({"account_urls": to_add}),
             )
             if add_proc.returncode != 0:
                 print(
@@ -248,23 +280,20 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
                     f"{add_proc.stderr.strip()}"
                 )
                 return 1
+        socials_updated = True
         print(
             f"[github] UPDATED /user/social_accounts (+{len(to_add)} / -{len(to_remove)})"
         )
 
-    proc = subprocess.run(
-        ["gh", "api", "/user"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        print(f"[github] WARN: cannot read /user ({proc.stderr.strip()})")
-        return 1
-
-    user_data = json.loads(proc.stdout)
-    if not isinstance(user_data, dict):
-        raise TypeError("Unexpected /user payload")
+    if socials_updated:
+        refreshed = _gh_api(["/user"])
+        if refreshed.returncode != 0:
+            print(f"[github] WARN: cannot re-read /user ({refreshed.stderr.strip()})")
+            return 1
+        refreshed_data = json.loads(refreshed.stdout)
+        if not isinstance(refreshed_data, dict):
+            raise TypeError("Unexpected /user payload")
+        user_data = refreshed_data
 
     expected_fields = {
         "name": ssot.name,
@@ -281,24 +310,38 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
 
     if not drifted:
         print("[github] OK: /user profile fields match SSOT")
-    elif not apply:
+        return 0
+
+    if not apply:
         for key, (got, want) in drifted.items():
             print(f"[github] DRIFT /user.{key}: got={got!r} want={want!r}")
-    else:
-        cmd = ["gh", "api", "-X", "PATCH", "/user"]
-        for key, want in expected_fields.items():
-            if key != "twitter_username":
-                cmd.extend(["-f", f"{key}={want}"])
-        patch = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        return 0
+
+    patchable = {
+        key: want for key, (_, want) in drifted.items() if key != "twitter_username"
+    }
+    rc = 0
+    if patchable:
+        patch_args = ["-X", "PATCH", "/user"]
+        for key, want in patchable.items():
+            patch_args.extend(["-f", f"{key}={want}"])
+        patch = _gh_api(patch_args)
         if patch.returncode != 0:
             print(
                 "[github] ERROR patching /user (run `gh auth refresh -h github.com -s user`): "
                 f"{patch.stderr.strip()}"
             )
             return 1
-        print(f"[github] UPDATED /user fields: {', '.join(drifted)}")
+        print(f"[github] UPDATED /user fields: {', '.join(patchable)}")
 
-    return 0
+    if "twitter_username" in drifted:
+        print(
+            "[github] WARN: /user.twitter_username still differs after social_accounts sync; "
+            "verify X/Twitter entry in /user/social_accounts"
+        )
+        rc = 1
+
+    return rc
 
 
 def list_public_hf_repos(author: str = "kleinbem") -> list[HfRepoSpec]:
@@ -314,11 +357,23 @@ def list_public_hf_repos(author: str = "kleinbem") -> list[HfRepoSpec]:
         )
         if isinstance(payload, list):
             specs.extend(
-                HfRepoSpec(repo_type=singular, repo_id=item["id"])
+                HfRepoSpec(
+                    repo_type=singular, api_plural=api_plural, repo_id=item["id"]
+                )
                 for item in payload
                 if isinstance(item, dict) and isinstance(item.get("id"), str)
             )
     return specs
+
+
+def _fetch_hf_main_sha(spec: HfRepoSpec) -> str:
+    """Return the current `main` commit SHA for a Hugging Face repository."""
+    meta = _fetch_json(
+        f"https://huggingface.co/api/{spec.api_plural}/{spec.repo_id}/revision/main"
+    )
+    if isinstance(meta, dict) and isinstance(meta.get("sha"), str) and meta["sha"]:
+        return meta["sha"]
+    raise ValueError(f"Missing main revision SHA for {spec.repo_type}:{spec.repo_id}")
 
 
 def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
@@ -326,8 +381,10 @@ def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
     if "kleinbem.dev" in markdown:
         return markdown
 
-    # Split optional leading YAML frontmatter (`---\n...\n---\n`) untouched.
-    fm_match = re.match(r"\A(---\r?\n.*?\r?\n---\r?\n)", markdown, flags=re.DOTALL)
+    # Split optional leading YAML frontmatter (`---\n...\n---` with newline or EOF) untouched.
+    fm_match = re.match(
+        r"\A(---\r?\n.*?\r?\n---(?:\r?\n|\Z))", markdown, flags=re.DOTALL
+    )
     frontmatter = fm_match.group(1) if fm_match else ""
     body = markdown[len(frontmatter) :]
 
@@ -346,7 +403,9 @@ def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
             lines.insert(insert_at, f"{prefix}{backlink_line}\n{suffix}")
             return frontmatter + "".join(lines)
 
-    return f"{frontmatter}\n{backlink_line}\n{body}"
+    lead_sep = "\n" if (frontmatter and not frontmatter.endswith(("\n", "\r"))) else ""
+    body_sep = "\n" if body else ""
+    return f"{frontmatter}{lead_sep}\n{backlink_line}\n{body_sep}{body}"
 
 
 def sync_huggingface_cards(*, apply: bool) -> int:
@@ -357,6 +416,7 @@ def sync_huggingface_cards(*, apply: bool) -> int:
         print(f"[hf] WARN: cannot list public repos ({exc})")
         return 1
 
+    failures = 0
     missing: list[HfRepoSpec] = []
 
     for spec in repos:
@@ -368,6 +428,7 @@ def sync_huggingface_cards(*, apply: bool) -> int:
             print(
                 f"[hf] WARN {spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})"
             )
+            failures += 1
             continue
 
         if "kleinbem.dev" in readme:
@@ -380,16 +441,24 @@ def sync_huggingface_cards(*, apply: bool) -> int:
                 )
 
     if not missing or not apply:
-        return 0
+        return 1 if failures else 0
 
     if shutil.which("hf") is None:
         print("[hf] ERROR: `hf` CLI not found on PATH")
         return 1
 
-    failures = 0
     with tempfile.TemporaryDirectory(prefix="hf-card-sync-") as tmp:
         tmp_root = Path(tmp)
         for spec in missing:
+            try:
+                base_sha = _fetch_hf_main_sha(spec)
+            except (http.client.HTTPException, OSError, ValueError) as exc:
+                print(
+                    f"[hf] ERROR reading main SHA for {spec.repo_type}:{spec.repo_id}: {exc}"
+                )
+                failures += 1
+                continue
+
             target_dir = (
                 tmp_root / f"{spec.repo_type}__{spec.repo_id.replace('/', '__')}"
             )
@@ -400,6 +469,8 @@ def sync_huggingface_cards(*, apply: bool) -> int:
                     "download",
                     "--repo-type",
                     spec.repo_type,
+                    "--revision",
+                    base_sha,
                     spec.repo_id,
                     "README.md",
                     "--local-dir",
@@ -425,6 +496,23 @@ def sync_huggingface_cards(*, apply: bool) -> int:
                 continue
             readme_path.write_text(updated, encoding="utf-8")
 
+            try:
+                latest_sha = _fetch_hf_main_sha(spec)
+            except (http.client.HTTPException, OSError, ValueError) as exc:
+                print(
+                    f"[hf] ERROR re-checking main SHA for {spec.repo_type}:{spec.repo_id}: {exc}"
+                )
+                failures += 1
+                continue
+
+            if latest_sha != base_sha:
+                print(
+                    f"[hf] ERROR {spec.repo_type}:{spec.repo_id}: main moved "
+                    f"({base_sha[:8]} -> {latest_sha[:8]}); skipping to avoid overwriting concurrent edits"
+                )
+                failures += 1
+                continue
+
             up = subprocess.run(
                 [
                     "hf",
@@ -434,6 +522,8 @@ def sync_huggingface_cards(*, apply: bool) -> int:
                     "README.md",
                     "--repo-type",
                     spec.repo_type,
+                    "--revision",
+                    "main",
                     "--commit-message",
                     "docs: add kleinbem.dev backlink",
                 ],
