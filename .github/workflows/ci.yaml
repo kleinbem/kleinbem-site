@@ -31,9 +31,8 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      # Deploys the built Worker, main only. Until nix/infra attaches
-      # www.kleinbem.dev it only serves on workers.dev. The secrets go up with
-      # the version, written as JSON so no value needs escaping.
+      # Deploys the built Worker, main only. The secrets go up with the
+      # version, written as JSON so no value needs escaping.
       - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_DEPLOY_TOKEN }}
