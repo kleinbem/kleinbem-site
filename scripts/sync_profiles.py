@@ -15,13 +15,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import shutil
 import subprocess
 import tempfile
-import urllib.error
-import urllib.request
+import urllib.parse
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,15 +84,44 @@ class HfRepoSpec:
     repo_id: str
 
 
+def _fetch_https_text(
+    url: str, *, timeout_s: float = 10.0, max_redirects: int = 3
+) -> str:
+    """Fetch UTF-8 text exclusively over HTTPS, following up to max_redirects."""
+    current = url
+    for _ in range(max_redirects + 1):
+        parts = urllib.parse.urlsplit(current)
+        if parts.scheme != "https" or not parts.netloc:
+            raise ValueError(f"Expected https:// URL with host, got {current!r}")
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
+
+        conn = http.client.HTTPSConnection(parts.netloc, timeout=timeout_s)
+        try:
+            conn.request(
+                "GET", path, headers={"User-Agent": "kleinbem-profile-sync/1.0"}
+            )
+            resp = conn.getresponse()
+            status = resp.status
+            location = resp.getheader("Location")
+            body = resp.read()
+        finally:
+            conn.close()
+
+        if status in (301, 302, 303, 307, 308) and location:
+            current = urllib.parse.urljoin(current, location)
+            continue
+        if not (200 <= status < 300):
+            raise OSError(f"HTTP {status} for {current}")
+        return body.decode("utf-8")
+
+    raise OSError(f"Too many redirects fetching {url}")
+
+
 def _fetch_json(url: str, *, timeout_s: float = 10.0) -> object:
     """Fetch and decode JSON from an HTTPS endpoint."""
-    if not url.startswith("https://"):
-        raise ValueError(f"Expected https:// URL, got {url!r}")
-    req = urllib.request.Request(
-        url, headers={"User-Agent": "kleinbem-profile-sync/1.0"}
-    )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return json.loads(_fetch_https_text(url, timeout_s=timeout_s))
 
 
 def load_ssot(repo_root: Path) -> SsotProfile:
@@ -160,6 +189,69 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
         print("[github] SKIP: `gh` CLI not found on PATH")
         return 0
 
+    soc_proc = subprocess.run(
+        ["gh", "api", "/user/social_accounts"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if soc_proc.returncode != 0:
+        print(
+            f"[github] WARN: cannot read /user/social_accounts ({soc_proc.stderr.strip()})"
+        )
+        return 1
+
+    soc_raw = json.loads(soc_proc.stdout)
+    if not isinstance(soc_raw, list):
+        raise TypeError("Unexpected /user/social_accounts payload")
+    current_urls = [
+        str(item["url"]) for item in soc_raw if isinstance(item, dict) and "url" in item
+    ]
+    current_norm = {_norm_url(u): u for u in current_urls}
+    want_norm = {_norm_url(u): u for u in ssot.desired_github_socials}
+    to_remove = [orig for norm, orig in current_norm.items() if norm not in want_norm]
+    to_add = [orig for norm, orig in want_norm.items() if norm not in current_norm]
+
+    if not to_remove and not to_add:
+        print("[github] OK: /user/social_accounts match SSOT")
+    elif not apply:
+        if to_remove:
+            print(f"[github] DRIFT social_accounts extra: {to_remove}")
+        if to_add:
+            print(f"[github] DRIFT social_accounts missing: {to_add}")
+    else:
+        if to_remove:
+            del_proc = subprocess.run(
+                ["gh", "api", "-X", "DELETE", "/user/social_accounts", "--input", "-"],
+                input=json.dumps({"account_urls": to_remove}),
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if del_proc.returncode != 0:
+                print(
+                    "[github] ERROR removing /user/social_accounts: "
+                    f"{del_proc.stderr.strip()}"
+                )
+                return 1
+        if to_add:
+            add_proc = subprocess.run(
+                ["gh", "api", "-X", "POST", "/user/social_accounts", "--input", "-"],
+                input=json.dumps({"account_urls": to_add}),
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if add_proc.returncode != 0:
+                print(
+                    "[github] ERROR adding /user/social_accounts: "
+                    f"{add_proc.stderr.strip()}"
+                )
+                return 1
+        print(
+            f"[github] UPDATED /user/social_accounts (+{len(to_add)} / -{len(to_remove)})"
+        )
+
     proc = subprocess.run(
         ["gh", "api", "/user"],
         check=False,
@@ -195,7 +287,8 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
     else:
         cmd = ["gh", "api", "-X", "PATCH", "/user"]
         for key, want in expected_fields.items():
-            cmd.extend(["-f", f"{key}={want}"])
+            if key != "twitter_username":
+                cmd.extend(["-f", f"{key}={want}"])
         patch = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if patch.returncode != 0:
             print(
@@ -204,70 +297,6 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
             )
             return 1
         print(f"[github] UPDATED /user fields: {', '.join(drifted)}")
-
-    soc_proc = subprocess.run(
-        ["gh", "api", "/user/social_accounts"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if soc_proc.returncode == 0:
-        soc_raw = json.loads(soc_proc.stdout)
-        current_urls = [
-            str(item["url"])
-            for item in soc_raw
-            if isinstance(soc_raw, list) and isinstance(item, dict) and "url" in item
-        ]
-        current_norm = {_norm_url(u): u for u in current_urls}
-        want_norm = {_norm_url(u): u for u in ssot.desired_github_socials}
-        to_remove = [
-            orig for norm, orig in current_norm.items() if norm not in want_norm
-        ]
-        to_add = [orig for norm, orig in want_norm.items() if norm not in current_norm]
-
-        if not to_remove and not to_add:
-            print("[github] OK: /user/social_accounts match SSOT")
-        elif not apply:
-            if to_remove:
-                print(f"[github] DRIFT social_accounts extra: {to_remove}")
-            if to_add:
-                print(f"[github] DRIFT social_accounts missing: {to_add}")
-        else:
-            if to_remove:
-                subprocess.run(
-                    [
-                        "gh",
-                        "api",
-                        "-X",
-                        "DELETE",
-                        "/user/social_accounts",
-                        "--input",
-                        "-",
-                    ],
-                    input=json.dumps({"account_urls": to_remove}),
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                )
-            if to_add:
-                subprocess.run(
-                    [
-                        "gh",
-                        "api",
-                        "-X",
-                        "POST",
-                        "/user/social_accounts",
-                        "--input",
-                        "-",
-                    ],
-                    input=json.dumps({"account_urls": to_add}),
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                )
-            print(
-                f"[github] UPDATED /user/social_accounts (+{len(to_add)} / -{len(to_remove)})"
-            )
 
     return 0
 
@@ -322,19 +351,20 @@ def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
 
 def sync_huggingface_cards(*, apply: bool) -> int:
     """Audit or add kleinbem.dev backlinks across all public Hugging Face cards."""
-    repos = list_public_hf_repos("kleinbem")
+    try:
+        repos = list_public_hf_repos("kleinbem")
+    except (http.client.HTTPException, OSError, ValueError) as exc:
+        print(f"[hf] WARN: cannot list public repos ({exc})")
+        return 1
+
     missing: list[HfRepoSpec] = []
 
     for spec in repos:
         prefix = "" if spec.repo_type == "model" else f"{spec.repo_type}s/"
         raw_url = f"https://huggingface.co/{prefix}{spec.repo_id}/raw/main/README.md"
         try:
-            req = urllib.request.Request(
-                raw_url, headers={"User-Agent": "kleinbem-profile-sync/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=10.0) as resp:
-                readme = resp.read().decode("utf-8")
-        except urllib.error.URLError as exc:
+            readme = _fetch_https_text(raw_url, timeout_s=10.0)
+        except (http.client.HTTPException, OSError, ValueError) as exc:
             print(
                 f"[hf] WARN {spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})"
             )
@@ -388,6 +418,11 @@ def sync_huggingface_cards(*, apply: bool) -> int:
             original = readme_path.read_text(encoding="utf-8")
             line = HF_SPECIAL_BACKLINKS.get(spec.repo_id, HF_DEFAULT_BACKLINK)
             updated = inject_hf_backlink(original, line)
+            if updated == original:
+                print(
+                    f"[hf] OK: {spec.repo_type}:{spec.repo_id} already links to kleinbem.dev"
+                )
+                continue
             readme_path.write_text(updated, encoding="utf-8")
 
             up = subprocess.run(
@@ -431,7 +466,7 @@ def check_public_web_profiles() -> None:
                 print(
                     f"[dev.to] MANUAL: summary={bool(summary)} website_url={website!r}"
                 )
-    except urllib.error.URLError as exc:
+    except (http.client.HTTPException, OSError, ValueError) as exc:
         print(f"[dev.to] WARN: {exc}")
 
     try:
@@ -444,7 +479,7 @@ def check_public_web_profiles() -> None:
                 )
             else:
                 print("[discourse.nixos.org] OK: public profile visible")
-    except urllib.error.URLError as exc:
+    except (http.client.HTTPException, OSError, ValueError) as exc:
         print(f"[discourse.nixos.org] WARN: {exc}")
 
 
