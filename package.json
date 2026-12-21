@@ -10,7 +10,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync",
-    "check": "web-config check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+    "check": "web-config check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "sync:profiles": "python3 scripts/sync_profiles.py"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
