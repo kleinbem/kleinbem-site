@@ -239,9 +239,14 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
         print(f"[github] WARN: cannot read /user ({id_proc.stderr.strip()})")
         return 1
 
-    user_data = json.loads(id_proc.stdout)
+    try:
+        user_data = json.loads(id_proc.stdout)
+    except json.JSONDecodeError as exc:
+        print(f"[github] WARN: invalid JSON from /user ({exc})")
+        return 1
     if not isinstance(user_data, dict):
-        raise TypeError("Unexpected /user payload")
+        print("[github] WARN: unexpected /user payload shape")
+        return 1
 
     actual_login = str(user_data.get("login") or "")
     if actual_login.lower() != ssot.github_login.lower():
@@ -258,9 +263,14 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
         )
         return 1
 
-    soc_raw = json.loads(soc_proc.stdout)
+    try:
+        soc_raw = json.loads(soc_proc.stdout)
+    except json.JSONDecodeError as exc:
+        print(f"[github] WARN: invalid JSON from /user/social_accounts ({exc})")
+        return 1
     if not isinstance(soc_raw, list):
-        raise TypeError("Unexpected /user/social_accounts payload")
+        print("[github] WARN: unexpected /user/social_accounts payload shape")
+        return 1
     current_urls = [
         str(item["url"]) for item in soc_raw if isinstance(item, dict) and "url" in item
     ]
@@ -316,9 +326,14 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
         if refreshed.returncode != 0:
             print(f"[github] WARN: cannot re-read /user ({refreshed.stderr.strip()})")
             return 1
-        refreshed_data = json.loads(refreshed.stdout)
+        try:
+            refreshed_data = json.loads(refreshed.stdout)
+        except json.JSONDecodeError as exc:
+            print(f"[github] WARN: invalid JSON re-reading /user ({exc})")
+            return 1
         if not isinstance(refreshed_data, dict):
-            raise TypeError("Unexpected /user payload")
+            print("[github] WARN: unexpected /user payload shape")
+            return 1
         user_data = refreshed_data
 
     expected_fields = {
@@ -429,8 +444,17 @@ def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
     body = markdown[len(frontmatter) :]
 
     lines = body.splitlines(keepends=True)
+    fence_marker: str | None = None
     for idx, line in enumerate(lines):
-        if line.startswith("# "):
+        fence_match = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})", line)
+        if fence_match:
+            tok = fence_match.group(1)
+            if fence_marker is None:
+                fence_marker = tok
+            elif tok[0] == fence_marker[0] and len(tok) >= len(fence_marker):
+                fence_marker = None
+            continue
+        if fence_marker is None and line.startswith("# "):
             insert_at = idx + 1
             while insert_at < len(lines) and lines[insert_at].strip() == "":
                 insert_at += 1
@@ -590,9 +614,12 @@ def sync_huggingface_cards(*, apply: bool) -> int:
                 text=True,
             )
             if up.returncode != 0:
+                err_detail = (
+                    up.stderr.strip() or up.stdout.strip() or f"exit {up.returncode}"
+                )
                 print(
-                    f"[hf] ERROR uploading {spec.repo_type}:{spec.repo_id} "
-                    "(run `hf auth login --force` to refresh write token)"
+                    f"[hf] ERROR uploading {spec.repo_type}:{spec.repo_id}: {err_detail} "
+                    "(if auth expired, run `hf auth login --force` to refresh write token)"
                 )
                 failures += 1
             else:
