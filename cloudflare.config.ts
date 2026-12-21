@@ -8,7 +8,9 @@ export default defineConfig({
 		name: 'kleinbem-site',
 		// From 2026-08-04 on, the runtime has the AsyncLocalStorage SvelteKit needs.
 		compatibilityDate: '2026-12-01',
-		workersDev: true,
+		// Only www.kleinbem.dev: login and the apex redirect assume that host.
+		workersDev: false,
+		previewUrls: false,
 		env: {
 			// Not secret: it's in the authorize redirect URL anyway.
 			AUTHENTIK_CLIENT_ID: bindings.text('kleinbem-site'),
