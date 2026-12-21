@@ -1,9 +1,9 @@
 # build output
 .svelte-kit/
-# local wrangler pages dev cache
-.wrangler/
+# cf build output, generated types and local state
+.cloudflare/
 # real Authentik/Resend/Turnstile secrets for local `vite dev` /
-# `wrangler pages dev` — see .dev.vars.example
+# `vite preview` — see .dev.vars.example
 .dev.vars
 
 # dependencies
