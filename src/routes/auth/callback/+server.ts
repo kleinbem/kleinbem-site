@@ -20,9 +20,6 @@ export const prerender = false;
 
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
-// Cached per isolate; jose refetches when a token names an unknown key id.
-const jwks = createRemoteJWKSet(new URL(JWKS_URL));
-
 export const GET: RequestHandler = async ({ url, cookies }) => {
 	function errorRedirect(reason: string): Response {
 		cookies.delete(PKCE_COOKIE, AUTH_COOKIE_FLAGS);
@@ -86,6 +83,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		nonce?: string;
 	};
 	try {
+		// Per request: workerd doesn't let one request await another's fetch, and
+		// a module-level JWKS set would share its in-flight fetch. Logins are rare.
+		const jwks = createRemoteJWKSet(new URL(JWKS_URL));
 		const { payload } = await jwtVerify(tokens.id_token, jwks, {
 			issuer: ISSUER,
 			audience: env.AUTHENTIK_CLIENT_ID,
