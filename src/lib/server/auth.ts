@@ -7,6 +7,7 @@ const APP_SLUG = 'kleinbem-site';
 export const AUTHORIZE_URL = `${AUTHENTIK_BASE}/application/o/authorize/`;
 export const TOKEN_URL = `${AUTHENTIK_BASE}/application/o/token/`;
 export const ISSUER = `${AUTHENTIK_BASE}/application/o/${APP_SLUG}/`;
+export const JWKS_URL = `${AUTHENTIK_BASE}/application/o/${APP_SLUG}/jwks/`;
 
 export interface AuthEnv {
 	AUTHENTIK_CLIENT_ID: string;

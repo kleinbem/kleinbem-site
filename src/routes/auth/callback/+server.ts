@@ -1,12 +1,13 @@
 // Authentik redirects here after sign-in. Exchanges the code server-side, verifies
 // the ID token and mints our own 30-day session cookie: the ID token itself
 // expires within minutes.
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, createRemoteJWKSet, jwtVerify } from 'jose';
 import { env } from 'cloudflare:workers';
 import type { RequestHandler } from './$types';
 import {
 	AUTH_COOKIE_FLAGS,
 	ISSUER,
+	JWKS_URL,
 	PKCE_COOKIE,
 	SESSION_COOKIE,
 	TOKEN_URL,
@@ -72,8 +73,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 	const tokens = (await tokenRes.json()) as { id_token?: string };
 	if (!tokens.id_token) return errorRedirect('no_id_token_returned');
 
-	// Authentik signs this provider's ID tokens HS256 with the client_secret.
-	// The algorithm is pinned so a forged token can't pick its own (e.g. "none").
+	// The provider has a signing key (nix/infra authentik.tf), so Authentik signs
+	// RS256. The algorithm is pinned so a forged token can't pick its own.
 	let claims: {
 		sub: string;
 		email?: string;
@@ -82,11 +83,14 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		nonce?: string;
 	};
 	try {
-		const { payload } = await jwtVerify(
-			tokens.id_token,
-			new TextEncoder().encode(env.AUTHENTIK_CLIENT_SECRET),
-			{ issuer: ISSUER, audience: env.AUTHENTIK_CLIENT_ID, algorithms: ['HS256'] }
-		);
+		// Per request: workerd doesn't let one request await another's fetch, and
+		// a module-level JWKS set would share its in-flight fetch. Logins are rare.
+		const jwks = createRemoteJWKSet(new URL(JWKS_URL));
+		const { payload } = await jwtVerify(tokens.id_token, jwks, {
+			issuer: ISSUER,
+			audience: env.AUTHENTIK_CLIENT_ID,
+			algorithms: ['RS256']
+		});
 		claims = payload as typeof claims;
 	} catch (err) {
 		console.error('ID token verification failed', err);
