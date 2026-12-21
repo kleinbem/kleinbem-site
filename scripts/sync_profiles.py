@@ -87,10 +87,19 @@ class HfRepoSpec:
     repo_id: str
 
 
-def _fetch_https_text(
+class HttpStatusError(OSError):
+    """HTTP response outside 2xx with status code preserved."""
+
+    def __init__(self, status: int, url: str) -> None:
+        super().__init__(f"HTTP {status} for {url}")
+        self.status = status
+        self.url = url
+
+
+def _fetch_https_response(
     url: str, *, timeout_s: float = 10.0, max_redirects: int = 3
-) -> str:
-    """Fetch UTF-8 text exclusively over HTTPS, following up to max_redirects."""
+) -> tuple[str, str | None]:
+    """Fetch UTF-8 body and optional Link header exclusively over HTTPS."""
     current = url
     for _ in range(max_redirects + 1):
         parts = urllib.parse.urlsplit(current)
@@ -108,6 +117,7 @@ def _fetch_https_text(
             resp = conn.getresponse()
             status = resp.status
             location = resp.getheader("Location")
+            link_hdr = resp.getheader("Link")
             body = resp.read()
         finally:
             conn.close()
@@ -116,10 +126,20 @@ def _fetch_https_text(
             current = urllib.parse.urljoin(current, location)
             continue
         if not (200 <= status < 300):
-            raise OSError(f"HTTP {status} for {current}")
-        return body.decode("utf-8")
+            raise HttpStatusError(status, current)
+        return body.decode("utf-8"), link_hdr
 
     raise OSError(f"Too many redirects fetching {url}")
+
+
+def _fetch_https_text(
+    url: str, *, timeout_s: float = 10.0, max_redirects: int = 3
+) -> str:
+    """Fetch UTF-8 text exclusively over HTTPS, following up to max_redirects."""
+    text, _ = _fetch_https_response(
+        url, timeout_s=timeout_s, max_redirects=max_redirects
+    )
+    return text
 
 
 def _fetch_json(url: str, *, timeout_s: float = 10.0) -> object:
@@ -244,10 +264,16 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
     current_urls = [
         str(item["url"]) for item in soc_raw if isinstance(item, dict) and "url" in item
     ]
-    current_norm = {_norm_url(u): u for u in current_urls}
     want_norm = {_norm_url(u): u for u in ssot.desired_github_socials}
-    to_remove = [orig for norm, orig in current_norm.items() if norm not in want_norm]
-    to_add = [orig for norm, orig in want_norm.items() if norm not in current_norm]
+    seen_norm: set[str] = set()
+    to_remove: list[str] = []
+    for url in current_urls:
+        norm = _norm_url(url)
+        if norm not in want_norm or norm in seen_norm:
+            to_remove.append(url)
+        else:
+            seen_norm.add(norm)
+    to_add = [orig for norm, orig in want_norm.items() if norm not in seen_norm]
 
     socials_updated = False
     if not to_remove and not to_add:
@@ -344,6 +370,14 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
     return rc
 
 
+def _next_link_url(link_header: str | None) -> str | None:
+    """Extract RFC 5988 rel="next" URL from an HTTP Link header, if present."""
+    if not link_header:
+        return None
+    match = re.search(r'<([^>]+)>\s*;\s*rel="next"', link_header)
+    return match.group(1) if match else None
+
+
 def list_public_hf_repos(author: str = "kleinbem") -> list[HfRepoSpec]:
     """List public models, datasets, and spaces owned by author on Hugging Face."""
     specs: list[HfRepoSpec] = []
@@ -352,17 +386,23 @@ def list_public_hf_repos(author: str = "kleinbem") -> list[HfRepoSpec]:
         ("datasets", "dataset"),
         ("spaces", "space"),
     ):
-        payload = _fetch_json(
-            f"https://huggingface.co/api/{api_plural}?author={author}"
+        next_url: str | None = (
+            f"https://huggingface.co/api/{api_plural}?author={author}&limit=1000"
         )
-        if isinstance(payload, list):
-            specs.extend(
-                HfRepoSpec(
-                    repo_type=singular, api_plural=api_plural, repo_id=item["id"]
+        pages = 0
+        while next_url and pages < 20:
+            pages += 1
+            body, link_hdr = _fetch_https_response(next_url)
+            payload = json.loads(body)
+            if isinstance(payload, list):
+                specs.extend(
+                    HfRepoSpec(
+                        repo_type=singular, api_plural=api_plural, repo_id=item["id"]
+                    )
+                    for item in payload
+                    if isinstance(item, dict) and isinstance(item.get("id"), str)
                 )
-                for item in payload
-                if isinstance(item, dict) and isinstance(item.get("id"), str)
-            )
+            next_url = _next_link_url(link_hdr)
     return specs
 
 
@@ -417,13 +457,26 @@ def sync_huggingface_cards(*, apply: bool) -> int:
         return 1
 
     failures = 0
-    missing: list[HfRepoSpec] = []
+    missing: list[tuple[HfRepoSpec, bool]] = []
 
     for spec in repos:
         prefix = "" if spec.repo_type == "model" else f"{spec.repo_type}s/"
         raw_url = f"https://huggingface.co/{prefix}{spec.repo_id}/raw/main/README.md"
         try:
             readme = _fetch_https_text(raw_url, timeout_s=10.0)
+        except HttpStatusError as exc:
+            if exc.status == 404:
+                missing.append((spec, False))
+                if not apply:
+                    print(
+                        f"[hf] DRIFT: {spec.repo_type}:{spec.repo_id} has no README.md"
+                    )
+                continue
+            print(
+                f"[hf] WARN {spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})"
+            )
+            failures += 1
+            continue
         except (http.client.HTTPException, OSError, ValueError) as exc:
             print(
                 f"[hf] WARN {spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})"
@@ -434,7 +487,7 @@ def sync_huggingface_cards(*, apply: bool) -> int:
         if "kleinbem.dev" in readme:
             print(f"[hf] OK: {spec.repo_type}:{spec.repo_id} links to kleinbem.dev")
         else:
-            missing.append(spec)
+            missing.append((spec, True))
             if not apply:
                 print(
                     f"[hf] DRIFT: {spec.repo_type}:{spec.repo_id} missing kleinbem.dev backlink"
@@ -449,7 +502,7 @@ def sync_huggingface_cards(*, apply: bool) -> int:
 
     with tempfile.TemporaryDirectory(prefix="hf-card-sync-") as tmp:
         tmp_root = Path(tmp)
-        for spec in missing:
+        for spec, has_readme in missing:
             try:
                 base_sha = _fetch_hf_main_sha(spec)
             except (http.client.HTTPException, OSError, ValueError) as exc:
@@ -463,37 +516,42 @@ def sync_huggingface_cards(*, apply: bool) -> int:
                 tmp_root / f"{spec.repo_type}__{spec.repo_id.replace('/', '__')}"
             )
             target_dir.mkdir(parents=True, exist_ok=True)
-            dl = subprocess.run(
-                [
-                    "hf",
-                    "download",
-                    "--repo-type",
-                    spec.repo_type,
-                    "--revision",
-                    base_sha,
-                    spec.repo_id,
-                    "README.md",
-                    "--local-dir",
-                    str(target_dir),
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            if dl.returncode != 0:
-                print(f"[hf] ERROR downloading {spec.repo_id}: {dl.stderr.strip()}")
-                failures += 1
-                continue
-
             readme_path = target_dir / "README.md"
-            original = readme_path.read_text(encoding="utf-8")
             line = HF_SPECIAL_BACKLINKS.get(spec.repo_id, HF_DEFAULT_BACKLINK)
-            updated = inject_hf_backlink(original, line)
-            if updated == original:
-                print(
-                    f"[hf] OK: {spec.repo_type}:{spec.repo_id} already links to kleinbem.dev"
+
+            if has_readme:
+                dl = subprocess.run(
+                    [
+                        "hf",
+                        "download",
+                        "--repo-type",
+                        spec.repo_type,
+                        "--revision",
+                        base_sha,
+                        spec.repo_id,
+                        "README.md",
+                        "--local-dir",
+                        str(target_dir),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
                 )
-                continue
+                if dl.returncode != 0:
+                    print(f"[hf] ERROR downloading {spec.repo_id}: {dl.stderr.strip()}")
+                    failures += 1
+                    continue
+
+                original = readme_path.read_text(encoding="utf-8")
+                updated = inject_hf_backlink(original, line)
+                if updated == original:
+                    print(
+                        f"[hf] OK: {spec.repo_type}:{spec.repo_id} already links to kleinbem.dev"
+                    )
+                    continue
+            else:
+                updated = f"# {spec.repo_id}\n\n{line}\n"
+
             readme_path.write_text(updated, encoding="utf-8")
 
             try:
