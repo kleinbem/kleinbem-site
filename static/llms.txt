@@ -44,6 +44,7 @@ no HTML to parse. All are public, read-only, unauthenticated GET endpoints.
 
 - Email: martin.kleinberger@kleinbem.dev
 - GitHub: https://github.com/kleinbem (personal) · https://github.com/kleinbem-dev (org)
+- GitLab: https://gitlab.com/kleinbem
 - Hugging Face: https://huggingface.co/kleinbem
 - LinkedIn: https://www.linkedin.com/in/martin-kleinberger
 - Google Developer: https://g.dev/kleinbem

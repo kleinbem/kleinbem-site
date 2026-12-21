@@ -9,6 +9,7 @@ export type LinkEntry = {
 export const links: LinkEntry[] = [
   { label: "GitHub", url: "https://github.com/kleinbem", category: "Code", hint: "Personal repos, Mesh-LLM, llama.cpp & NixOS work" },
   { label: "GitHub Org", url: "https://github.com/kleinbem-dev", category: "Code", hint: "Standalone tools: cadre, revue, nix-gantry, nix-detour, nix-surveyor" },
+  { label: "GitLab", url: "https://gitlab.com/kleinbem", category: "Code", hint: "GitLab profile" },
   { label: "Hugging Face", url: "https://huggingface.co/kleinbem", category: "Code", hint: "Edge GGUFs, benchmark datasets & Spaces" },
   { label: "Google Developer", url: "https://g.dev/kleinbem", category: "Code", hint: "Google Developer Profile" },
   { label: "crates.io", url: "https://crates.io/users/kleinbem", category: "Code", hint: "Rust packages" },
