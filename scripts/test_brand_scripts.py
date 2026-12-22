@@ -1,0 +1,147 @@
+"""Hermetic unit tests for scripts/build_cv.py and scripts/sync_profiles.py."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import build_cv  # noqa: E402
+import sync_profiles  # noqa: E402
+
+
+class SyncProfilesTests(unittest.TestCase):
+    def test_inject_hf_backlink_preserves_yaml_frontmatter_and_code_fences(
+        self,
+    ) -> None:
+        raw = (
+            "---\n"
+            "license: apache-2.0\n"
+            "---\n\n"
+            "```bash\n"
+            "# not a markdown heading\n"
+            "echo hi\n"
+            "```\n\n"
+            "# Real Heading\n\n"
+            "- Existing bullet\n"
+        )
+        out = sync_profiles.inject_hf_backlink(
+            raw, "- **Blog**: https://www.kleinbem.dev"
+        )
+        self.assertTrue(out.startswith("---\nlicense: apache-2.0\n---\n"))
+        self.assertIn(
+            "# not a markdown heading\necho hi\n```\n\n# Real Heading\n\n- **Blog**: https://www.kleinbem.dev\n- Existing bullet\n",
+            out,
+        )
+
+    def test_inject_hf_backlink_handles_eof_frontmatter_and_idempotence(self) -> None:
+        eof_fm = "---\nlicense: mit\n---"
+        out = sync_profiles.inject_hf_backlink(eof_fm, "- https://www.kleinbem.dev")
+        self.assertEqual(out, "---\nlicense: mit\n---\n\n- https://www.kleinbem.dev\n")
+        self.assertEqual(
+            sync_profiles.inject_hf_backlink(out, "- https://www.kleinbem.dev"), out
+        )
+
+    def test_parse_blog_post_skips_drafts_and_parses_real_posts(self) -> None:
+        posts = sync_profiles.load_published_posts(REPO_ROOT)
+        slugs = {p.slug for p in posts}
+        self.assertIn("layerstream-orin-nano-benchmarks", slugs)
+        self.assertIn("mesh-distill-plugin-orin-nano", slugs)
+        for post in posts:
+            self.assertTrue(
+                post.canonical_url.startswith("https://www.kleinbem.dev/blog/")
+            )
+            self.assertIn(post.canonical_url, post.body_markdown)
+            self.assertLessEqual(len(post.tags), 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            draft_md = Path(tmp) / "draft-post.md"
+            draft_md.write_text(
+                '---\ntitle: "Draft"\ndescription: "WIP"\npubDate: 2026-12-22\ndraft: true\n---\nBody\n',
+                encoding="utf-8",
+            )
+            self.assertIsNone(sync_profiles.parse_blog_post(draft_md))
+
+    def test_load_ssot_reads_typescript_modules(self) -> None:
+        ssot = sync_profiles.load_ssot(REPO_ROOT)
+        self.assertEqual(ssot.github_login, "kleinbem")
+        self.assertEqual(ssot.twitter_username, "kleinbem")
+        self.assertEqual(len(ssot.desired_github_socials), 4)
+
+    def test_build_hf_commit_ndjson_encodes_parent_and_base64(self) -> None:
+        raw = sync_profiles._build_hf_commit_ndjson(
+            summary="docs: add backlink",
+            parent_commit="a" * 40,
+            path_in_repo="README.md",
+            content_text="# Title\n",
+        ).decode("utf-8")
+        lines = raw.strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        hdr = json.loads(lines[0])
+        op = json.loads(lines[1])
+        self.assertEqual(hdr["value"]["parentCommit"], "a" * 40)
+        self.assertEqual(op["value"]["path"], "README.md")
+        self.assertEqual(op["value"]["encoding"], "base64")
+
+
+class BuildCvTests(unittest.TestCase):
+    def test_build_cv_skip_pdf_uses_public_defaults_when_no_private_config(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            missing_cfg = Path(tmp) / "does-not-exist.json"
+            outputs = build_cv.build_all(
+                REPO_ROOT, out_dir, private_config=missing_cfg, skip_pdf=True
+            )
+            names = [p.name for p in outputs]
+            self.assertEqual(
+                names,
+                [
+                    "Martin_Kleinberger_CV_2026_ATS.docx",
+                    "Martin_Kleinberger_CV_2026_ATS.txt",
+                ],
+            )
+            txt = (out_dir / "Martin_Kleinberger_CV_2026_ATS.txt").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("Martin Kleinberger", txt)
+            self.assertIn("Mesh-LLM and Nixpkgs maintainer", txt)
+            self.assertIn("nix-surveyor", txt)
+            self.assertNotIn("+353", txt)
+
+            with zipfile.ZipFile(out_dir / "Martin_Kleinberger_CV_2026_ATS.docx") as zf:
+                xml = zf.read("word/document.xml").decode("utf-8")
+                self.assertIn("Principal Systems &amp; AI Infrastructure Engineer", xml)
+
+    def test_private_contact_overlay_renders_phone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "private.json"
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "location": "Co. Cork, Ireland",
+                        "phone": "+353 00 000 0000",
+                        "references": "Available on request",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out_dir = Path(tmp) / "out"
+            build_cv.build_all(REPO_ROOT, out_dir, private_config=cfg, skip_pdf=True)
+            txt = (out_dir / "Martin_Kleinberger_CV_2026_ATS.txt").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("+353 00 000 0000", txt)
+
+
+if __name__ == "__main__":
+    unittest.main()

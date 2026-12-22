@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
-"""Sync and audit external developer profiles from kleinbem-site SSOT data.
+"""Sync and audit external developer profiles & blog syndication from kleinbem-site SSOT.
 
 Reads `src/lib/data/{site,links}.ts` via Node 22 (`--experimental-strip-types`)
-and checks or updates API-accessible profiles:
+and `src/lib/blog/posts/*.md` directly from the repository:
   - GitHub account metadata (`/user` and `/user/social_accounts` via `gh api`)
   - Public Hugging Face model/dataset/Space README backlinks (via `hf` CLI)
-  - Read-only drift checks on DEV.to and NixOS Discourse public JSON endpoints
+  - DEV.to canonical blog syndication (`POST`/`PUT /api/articles` when `DEVTO_API_KEY` is set)
+  - GitHub profile README drift check (`kleinbem/README.md`, `kleinbem-dev/.github/profile/README.md`)
+  - Read-only public profile checks (`dev.to`, `discourse.nixos.org`)
 
 Usage:
-  python3 scripts/sync_profiles.py           # dry-run drift report (default)
-  python3 scripts/sync_profiles.py --apply   # apply GitHub + Hugging Face updates
+  python3 scripts/sync_profiles.py                        # dry-run drift report
+  python3 scripts/sync_profiles.py --apply                # sync GitHub + HF cards
+  python3 scripts/sync_profiles.py --apply --syndicate-devto
+  python3 scripts/sync_profiles.py --fail-on-drift        # exit 2 when drift exists (for CI alerts)
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import json
+import os
 import re
 import shutil
 import subprocess
-import tempfile
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -36,6 +41,17 @@ GITHUB_BIO: Final[str] = (
     "Systems & AI infrastructure engineer: open-weight LLM inference & "
     "post-training on constrained/idle GPUs, Linux platforms. "
     "Mesh-LLM & Nixpkgs maintainer."
+)
+
+PROFILE_READMES: Final[tuple[tuple[str, str], ...]] = (
+    (
+        "kleinbem/README.md",
+        "https://raw.githubusercontent.com/kleinbem/kleinbem/main/README.md",
+    ),
+    (
+        "kleinbem-dev/.github/profile/README.md",
+        "https://raw.githubusercontent.com/kleinbem-dev/.github/main/profile/README.md",
+    ),
 )
 
 # Dedicated blog deep-dive backlinks by Hugging Face repo slug; all other
@@ -63,6 +79,7 @@ HF_DEFAULT_BACKLINK: Final[str] = (
     f"- **Author & Engineering Blog**: [Martin Kleinberger (`kleinbem.dev`)]({SITE_URL}) "
     f"· [kleinbem.dev/blog]({SITE_URL}/blog)"
 )
+DEFAULT_DEVTO_TAGS: Final[tuple[str, ...]] = ("ai", "llm", "rust", "linux")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,20 +104,57 @@ class HfRepoSpec:
     repo_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class BlogPostMeta:
+    """Published blog post loaded from src/lib/blog/posts/*.md."""
+
+    slug: str
+    title: str
+    description: str
+    canonical_url: str
+    tags: tuple[str, ...]
+    body_markdown: str
+
+
+@dataclass(frozen=True, slots=True)
+class SyncResult:
+    """Outcome counters for a sync/audit pass."""
+
+    errors: int = 0
+    drift: int = 0
+
+    def combine(self, other: SyncResult) -> SyncResult:
+        return SyncResult(
+            errors=self.errors + other.errors,
+            drift=self.drift + other.drift,
+        )
+
+
 class HttpStatusError(OSError):
     """HTTP response outside 2xx with status code preserved."""
 
-    def __init__(self, status: int, url: str) -> None:
-        super().__init__(f"HTTP {status} for {url}")
+    def __init__(self, status: int, url: str, body: str = "") -> None:
+        detail = f": {body[:200]}" if body else ""
+        super().__init__(f"HTTP {status} for {url}{detail}")
         self.status = status
         self.url = url
 
 
-def _fetch_https_response(
-    url: str, *, timeout_s: float = 10.0, max_redirects: int = 3
+def _https_request(
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    body_bytes: bytes | None = None,
+    timeout_s: float = 15.0,
+    max_redirects: int = 3,
 ) -> tuple[str, str | None]:
-    """Fetch UTF-8 body and optional Link header exclusively over HTTPS."""
+    """Perform an HTTPS request, following redirects safely on GET/HEAD only."""
     current = url
+    req_headers = {"User-Agent": "kleinbem-profile-sync/1.1"}
+    if headers:
+        req_headers.update(headers)
+
     for _ in range(max_redirects + 1):
         parts = urllib.parse.urlsplit(current)
         if parts.scheme != "https" or not parts.netloc:
@@ -111,40 +165,59 @@ def _fetch_https_response(
 
         conn = http.client.HTTPSConnection(parts.netloc, timeout=timeout_s)
         try:
-            conn.request(
-                "GET", path, headers={"User-Agent": "kleinbem-profile-sync/1.0"}
-            )
+            conn.request(method, path, body=body_bytes, headers=req_headers)
             resp = conn.getresponse()
             status = resp.status
             location = resp.getheader("Location")
             link_hdr = resp.getheader("Link")
-            body = resp.read()
+            raw_body = resp.read()
         finally:
             conn.close()
 
-        if status in (301, 302, 303, 307, 308) and location:
+        if method == "GET" and status in (301, 302, 303, 307, 308) and location:
             current = urllib.parse.urljoin(current, location)
             continue
+        decoded = raw_body.decode("utf-8", errors="replace")
         if not (200 <= status < 300):
-            raise HttpStatusError(status, current)
-        return body.decode("utf-8"), link_hdr
+            raise HttpStatusError(status, current, decoded)
+        return decoded, link_hdr
 
     raise OSError(f"Too many redirects fetching {url}")
 
 
+def _fetch_https_response(
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout_s: float = 15.0,
+    max_redirects: int = 3,
+) -> tuple[str, str | None]:
+    return _https_request(
+        "GET",
+        url,
+        headers=headers,
+        timeout_s=timeout_s,
+        max_redirects=max_redirects,
+    )
+
+
 def _fetch_https_text(
-    url: str, *, timeout_s: float = 10.0, max_redirects: int = 3
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout_s: float = 15.0,
+    max_redirects: int = 3,
 ) -> str:
-    """Fetch UTF-8 text exclusively over HTTPS, following up to max_redirects."""
     text, _ = _fetch_https_response(
-        url, timeout_s=timeout_s, max_redirects=max_redirects
+        url, headers=headers, timeout_s=timeout_s, max_redirects=max_redirects
     )
     return text
 
 
-def _fetch_json(url: str, *, timeout_s: float = 10.0) -> object:
-    """Fetch and decode JSON from an HTTPS endpoint."""
-    return json.loads(_fetch_https_text(url, timeout_s=timeout_s))
+def _fetch_json(
+    url: str, *, headers: Mapping[str, str] | None = None, timeout_s: float = 15.0
+) -> object:
+    return json.loads(_fetch_https_text(url, headers=headers, timeout_s=timeout_s))
 
 
 def load_ssot(repo_root: Path) -> SsotProfile:
@@ -209,44 +282,148 @@ def load_ssot(repo_root: Path) -> SsotProfile:
     )
 
 
+def _unquote_yaml_scalar(value: str) -> str:
+    stripped = value.strip()
+    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ('"', "'"):
+        if stripped[0] == '"':
+            try:
+                decoded = json.loads(stripped)
+                if isinstance(decoded, str):
+                    return decoded
+            except json.JSONDecodeError:
+                pass
+        return stripped[1:-1]
+    return stripped
+
+
+def _normalize_devto_tags(raw_tags: Sequence[str]) -> tuple[str, ...]:
+    """Normalize tags to DEV.to constraints (max 4 lowercase alphanumeric strings)."""
+    cleaned: list[str] = []
+    for tag in raw_tags:
+        norm = re.sub(r"[^a-z0-9]", "", tag.lower())
+        if norm and norm not in cleaned:
+            cleaned.append(norm[:30])
+        if len(cleaned) == 4:
+            break
+    return tuple(cleaned) if cleaned else DEFAULT_DEVTO_TAGS
+
+
+def parse_blog_post(path: Path) -> BlogPostMeta | None:
+    """Parse a Markdown blog post's frontmatter; returns None for drafts."""
+    raw = path.read_text(encoding="utf-8")
+    fm_match = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n(.*)\Z", raw, flags=re.DOTALL)
+    if not fm_match:
+        return None
+    fm_block, body = fm_match.group(1), fm_match.group(2).strip()
+    meta: dict[str, str] = {}
+    tags: list[str] = []
+    in_tags_list = False
+    for line in fm_block.splitlines():
+        if in_tags_list:
+            item_match = re.match(r"^\s*-\s+(.+)$", line)
+            if item_match:
+                tags.append(_unquote_yaml_scalar(item_match.group(1)))
+                continue
+            in_tags_list = False
+        kv = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
+        if not kv:
+            continue
+        key, val = kv.group(1), kv.group(2).strip()
+        if key == "tags":
+            if val.startswith("[") and val.endswith("]"):
+                tags.extend(
+                    _unquote_yaml_scalar(part)
+                    for part in val[1:-1].split(",")
+                    if part.strip()
+                )
+            elif not val:
+                in_tags_list = True
+        else:
+            meta[key] = _unquote_yaml_scalar(val)
+
+    if meta.get("draft", "").lower() == "true":
+        return None
+    title = meta.get("title")
+    description = meta.get("description", "")
+    if not title:
+        return None
+
+    slug = path.stem
+    canonical_url = f"{SITE_URL}/blog/{slug}"
+    attribution = f"*Originally published at [{canonical_url.removeprefix('https://www.')}]({canonical_url}).*\n\n"
+    return BlogPostMeta(
+        slug=slug,
+        title=title,
+        description=description,
+        canonical_url=canonical_url,
+        tags=_normalize_devto_tags(tags),
+        body_markdown=f"{attribution}{body}\n",
+    )
+
+
+def load_published_posts(repo_root: Path) -> list[BlogPostMeta]:
+    """Load all non-draft posts from src/lib/blog/posts/*.md."""
+    posts_dir = repo_root / "src" / "lib" / "blog" / "posts"
+    if not posts_dir.is_dir():
+        return []
+    posts: list[BlogPostMeta] = []
+    for md_path in sorted(posts_dir.glob("*.md")):
+        parsed = parse_blog_post(md_path)
+        if parsed is not None:
+            posts.append(parsed)
+    return posts
+
+
 def _norm_url(url: str) -> str:
     norm = url.strip().rstrip("/").lower()
     return norm.replace("://twitter.com/", "://x.com/")
 
 
 def _gh_api(
-    args: Sequence[str], *, stdin_text: str | None = None
+    args: Sequence[str],
+    *,
+    stdin_text: str | None = None,
+    gh_token: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Invoke `gh api` pinned explicitly to github.com."""
+    env = dict(os.environ)
+    if gh_token:
+        env["GH_TOKEN"] = gh_token
     return subprocess.run(
         ["gh", "api", "--hostname", GITHUB_HOST, *args],
         input=stdin_text,
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
 
 
-def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
+def sync_github(ssot: SsotProfile, *, apply: bool) -> SyncResult:
     """Audit or patch GitHub /user and /user/social_accounts via gh CLI."""
     if shutil.which("gh") is None:
         print("[github] SKIP: `gh` CLI not found on PATH")
-        return 0
+        return SyncResult()
+
+    gh_profile_token = os.environ.get("GH_PROFILE_TOKEN") or None
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not gh_profile_token:
+        print("[github] SKIP: GH_PROFILE_TOKEN not set in GitHub Actions")
+        return SyncResult()
 
     # Verify authenticated identity against canonical SSOT owner before any write.
-    id_proc = _gh_api(["/user"])
+    id_proc = _gh_api(["/user"], gh_token=gh_profile_token)
     if id_proc.returncode != 0:
         print(f"[github] WARN: cannot read /user ({id_proc.stderr.strip()})")
-        return 1
+        return SyncResult(errors=1)
 
     try:
         user_data = json.loads(id_proc.stdout)
     except json.JSONDecodeError as exc:
         print(f"[github] WARN: invalid JSON from /user ({exc})")
-        return 1
+        return SyncResult(errors=1)
     if not isinstance(user_data, dict):
         print("[github] WARN: unexpected /user payload shape")
-        return 1
+        return SyncResult(errors=1)
 
     actual_login = str(user_data.get("login") or "")
     if actual_login.lower() != ssot.github_login.lower():
@@ -254,23 +431,24 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
             f"[github] ERROR: authenticated as {actual_login!r}, "
             f"expected {ssot.github_login!r}; refusing to sync"
         )
-        return 1
+        return SyncResult(errors=1)
 
-    soc_proc = _gh_api(["/user/social_accounts"])
+    soc_proc = _gh_api(["/user/social_accounts"], gh_token=gh_profile_token)
     if soc_proc.returncode != 0:
         print(
             f"[github] WARN: cannot read /user/social_accounts ({soc_proc.stderr.strip()})"
         )
-        return 1
+        return SyncResult(errors=1)
 
     try:
         soc_raw = json.loads(soc_proc.stdout)
     except json.JSONDecodeError as exc:
         print(f"[github] WARN: invalid JSON from /user/social_accounts ({exc})")
-        return 1
+        return SyncResult(errors=1)
     if not isinstance(soc_raw, list):
         print("[github] WARN: unexpected /user/social_accounts payload shape")
-        return 1
+        return SyncResult(errors=1)
+
     current_urls = [
         str(item["url"]) for item in soc_raw if isinstance(item, dict) and "url" in item
     ]
@@ -285,10 +463,12 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
             seen_norm.add(norm)
     to_add = [orig for norm, orig in want_norm.items() if norm not in seen_norm]
 
+    drift_count = 0
     socials_updated = False
     if not to_remove and not to_add:
         print("[github] OK: /user/social_accounts match SSOT")
     elif not apply:
+        drift_count += len(to_remove) + len(to_add)
         if to_remove:
             print(f"[github] DRIFT social_accounts extra: {to_remove}")
         if to_add:
@@ -298,42 +478,44 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
             del_proc = _gh_api(
                 ["-X", "DELETE", "/user/social_accounts", "--input", "-"],
                 stdin_text=json.dumps({"account_urls": to_remove}),
+                gh_token=gh_profile_token,
             )
             if del_proc.returncode != 0:
                 print(
                     "[github] ERROR removing /user/social_accounts: "
                     f"{del_proc.stderr.strip()}"
                 )
-                return 1
+                return SyncResult(errors=1)
         if to_add:
             add_proc = _gh_api(
                 ["-X", "POST", "/user/social_accounts", "--input", "-"],
                 stdin_text=json.dumps({"account_urls": to_add}),
+                gh_token=gh_profile_token,
             )
             if add_proc.returncode != 0:
                 print(
                     "[github] ERROR adding /user/social_accounts: "
                     f"{add_proc.stderr.strip()}"
                 )
-                return 1
+                return SyncResult(errors=1)
         socials_updated = True
         print(
             f"[github] UPDATED /user/social_accounts (+{len(to_add)} / -{len(to_remove)})"
         )
 
     if socials_updated:
-        refreshed = _gh_api(["/user"])
+        refreshed = _gh_api(["/user"], gh_token=gh_profile_token)
         if refreshed.returncode != 0:
             print(f"[github] WARN: cannot re-read /user ({refreshed.stderr.strip()})")
-            return 1
+            return SyncResult(errors=1)
         try:
             refreshed_data = json.loads(refreshed.stdout)
         except json.JSONDecodeError as exc:
             print(f"[github] WARN: invalid JSON re-reading /user ({exc})")
-            return 1
+            return SyncResult(errors=1)
         if not isinstance(refreshed_data, dict):
             print("[github] WARN: unexpected /user payload shape")
-            return 1
+            return SyncResult(errors=1)
         user_data = refreshed_data
 
     expected_fields = {
@@ -351,28 +533,28 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
 
     if not drifted:
         print("[github] OK: /user profile fields match SSOT")
-        return 0
+        return SyncResult(drift=drift_count)
 
     if not apply:
         for key, (got, want) in drifted.items():
             print(f"[github] DRIFT /user.{key}: got={got!r} want={want!r}")
-        return 0
+        return SyncResult(drift=drift_count + len(drifted))
 
     patchable = {
         key: want for key, (_, want) in drifted.items() if key != "twitter_username"
     }
-    rc = 0
+    errors = 0
     if patchable:
         patch_args = ["-X", "PATCH", "/user"]
         for key, want in patchable.items():
             patch_args.extend(["-f", f"{key}={want}"])
-        patch = _gh_api(patch_args)
+        patch = _gh_api(patch_args, gh_token=gh_profile_token)
         if patch.returncode != 0:
             print(
                 "[github] ERROR patching /user (run `gh auth refresh -h github.com -s user`): "
                 f"{patch.stderr.strip()}"
             )
-            return 1
+            return SyncResult(errors=1)
         print(f"[github] UPDATED /user fields: {', '.join(patchable)}")
 
     if "twitter_username" in drifted:
@@ -380,13 +562,13 @@ def sync_github(ssot: SsotProfile, *, apply: bool) -> int:
             "[github] WARN: /user.twitter_username still differs after social_accounts sync; "
             "verify X/Twitter entry in /user/social_accounts"
         )
-        rc = 1
+        errors += 1
 
-    return rc
+    return SyncResult(errors=errors)
 
 
 def _next_link_url(link_header: str | None) -> str | None:
-    """Extract RFC 5988 rel="next" URL from an HTTP Link header, if present."""
+    """Extract RFC 5988 rel='next' URL from an HTTP Link header, if present."""
     if not link_header:
         return None
     match = re.search(r'<([^>]+)>\s*;\s*rel="next"', link_header)
@@ -436,7 +618,6 @@ def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
     if "kleinbem.dev" in markdown:
         return markdown
 
-    # Split optional leading YAML frontmatter (`---\n...\n---` with newline or EOF) untouched.
     fm_match = re.match(
         r"\A(---\r?\n.*?\r?\n---(?:\r?\n|\Z))", markdown, flags=re.DOTALL
     )
@@ -472,25 +653,67 @@ def inject_hf_backlink(markdown: str, backlink_line: str) -> str:
     return f"{frontmatter}{lead_sep}\n{backlink_line}\n{body_sep}{body}"
 
 
-def sync_huggingface_cards(*, apply: bool) -> int:
-    """Audit or add kleinbem.dev backlinks across all public Hugging Face cards."""
+def _resolve_hf_token() -> str | None:
+    """Resolve HF write token from HF_CARDS_TOKEN, HF_TOKEN, or local cache file."""
+    for env_name in ("HF_CARDS_TOKEN", "HF_TOKEN"):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return None
+    cache_tok = Path.home() / ".cache" / "huggingface" / "token"
+    if cache_tok.is_file():
+        val = cache_tok.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    return None
+
+
+def _build_hf_commit_ndjson(
+    *, summary: str, parent_commit: str, path_in_repo: str, content_text: str
+) -> bytes:
+    """Build an atomic Hugging Face Hub NDJSON commit payload pinned to parent_commit."""
+    header = json.dumps(
+        {
+            "key": "header",
+            "value": {
+                "summary": summary,
+                "parentCommit": parent_commit,
+            },
+        }
+    )
+    file_op = json.dumps(
+        {
+            "key": "file",
+            "value": {
+                "path": path_in_repo,
+                "encoding": "base64",
+                "content": base64.b64encode(content_text.encode()).decode("ascii"),
+            },
+        }
+    )
+    return f"{header}\n{file_op}\n".encode()
+
+
+def sync_huggingface_cards(*, apply: bool) -> SyncResult:
+    """Audit or atomically commit kleinbem.dev backlinks across public Hugging Face cards."""
     try:
         repos = list_public_hf_repos("kleinbem")
     except (http.client.HTTPException, OSError, ValueError) as exc:
         print(f"[hf] WARN: cannot list public repos ({exc})")
-        return 1
+        return SyncResult(errors=1)
 
     failures = 0
-    missing: list[tuple[HfRepoSpec, bool]] = []
+    missing: list[tuple[HfRepoSpec, str | None]] = []
 
     for spec in repos:
         prefix = "" if spec.repo_type == "model" else f"{spec.repo_type}s/"
         raw_url = f"https://huggingface.co/{prefix}{spec.repo_id}/raw/main/README.md"
         try:
-            readme = _fetch_https_text(raw_url, timeout_s=10.0)
+            readme = _fetch_https_text(raw_url, timeout_s=15.0)
         except HttpStatusError as exc:
             if exc.status == 404:
-                missing.append((spec, False))
+                missing.append((spec, None))
                 if not apply:
                     print(
                         f"[hf] DRIFT: {spec.repo_type}:{spec.repo_id} has no README.md"
@@ -511,125 +734,236 @@ def sync_huggingface_cards(*, apply: bool) -> int:
         if "kleinbem.dev" in readme:
             print(f"[hf] OK: {spec.repo_type}:{spec.repo_id} links to kleinbem.dev")
         else:
-            missing.append((spec, True))
+            missing.append((spec, readme))
             if not apply:
                 print(
                     f"[hf] DRIFT: {spec.repo_type}:{spec.repo_id} missing kleinbem.dev backlink"
                 )
 
     if not missing or not apply:
-        return 1 if failures else 0
+        return SyncResult(errors=failures, drift=len(missing))
 
-    if shutil.which("hf") is None:
-        print("[hf] ERROR: `hf` CLI not found on PATH")
-        return 1
+    hf_token = _resolve_hf_token()
+    if not hf_token:
+        print(
+            f"[hf] SKIP apply: HF_CARDS_TOKEN not set ({len(missing)} card(s) still missing backlinks)"
+        )
+        return SyncResult(errors=failures, drift=len(missing))
 
-    with tempfile.TemporaryDirectory(prefix="hf-card-sync-") as tmp:
-        tmp_root = Path(tmp)
-        for spec, has_readme in missing:
-            try:
-                base_sha = _fetch_hf_main_sha(spec)
-            except (http.client.HTTPException, OSError, ValueError) as exc:
-                print(
-                    f"[hf] ERROR reading main SHA for {spec.repo_type}:{spec.repo_id}: {exc}"
-                )
-                failures += 1
-                continue
-
-            target_dir = (
-                tmp_root / f"{spec.repo_type}__{spec.repo_id.replace('/', '__')}"
+    remaining_drift = 0
+    for spec, _ in missing:
+        try:
+            base_sha = _fetch_hf_main_sha(spec)
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            print(
+                f"[hf] ERROR reading main SHA for {spec.repo_type}:{spec.repo_id}: {exc}"
             )
-            target_dir.mkdir(parents=True, exist_ok=True)
-            readme_path = target_dir / "README.md"
-            line = HF_SPECIAL_BACKLINKS.get(spec.repo_id, HF_DEFAULT_BACKLINK)
+            failures += 1
+            remaining_drift += 1
+            continue
 
-            if has_readme:
-                dl = subprocess.run(
-                    [
-                        "hf",
-                        "download",
-                        "--repo-type",
-                        spec.repo_type,
-                        "--revision",
-                        base_sha,
-                        spec.repo_id,
-                        "README.md",
-                        "--local-dir",
-                        str(target_dir),
-                    ],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
-                if dl.returncode != 0:
-                    print(f"[hf] ERROR downloading {spec.repo_id}: {dl.stderr.strip()}")
-                    failures += 1
-                    continue
-
-                original = readme_path.read_text(encoding="utf-8")
-                updated = inject_hf_backlink(original, line)
-                if updated == original:
-                    print(
-                        f"[hf] OK: {spec.repo_type}:{spec.repo_id} already links to kleinbem.dev"
-                    )
-                    continue
+        prefix = "" if spec.repo_type == "model" else f"{spec.repo_type}s/"
+        pinned_url = (
+            f"https://huggingface.co/{prefix}{spec.repo_id}/raw/{base_sha}/README.md"
+        )
+        try:
+            original: str | None = _fetch_https_text(pinned_url, timeout_s=15.0)
+        except HttpStatusError as exc:
+            if exc.status == 404:
+                original = None
             else:
-                updated = f"# {spec.repo_id}\n\n{line}\n"
-
-            readme_path.write_text(updated, encoding="utf-8")
-
-            try:
-                latest_sha = _fetch_hf_main_sha(spec)
-            except (http.client.HTTPException, OSError, ValueError) as exc:
                 print(
-                    f"[hf] ERROR re-checking main SHA for {spec.repo_type}:{spec.repo_id}: {exc}"
+                    f"[hf] ERROR fetching pinned README for {spec.repo_type}:{spec.repo_id}: {exc}"
                 )
                 failures += 1
+                remaining_drift += 1
                 continue
-
-            if latest_sha != base_sha:
-                print(
-                    f"[hf] ERROR {spec.repo_type}:{spec.repo_id}: main moved "
-                    f"({base_sha[:8]} -> {latest_sha[:8]}); skipping to avoid overwriting concurrent edits"
-                )
-                failures += 1
-                continue
-
-            up = subprocess.run(
-                [
-                    "hf",
-                    "upload",
-                    spec.repo_id,
-                    str(readme_path),
-                    "README.md",
-                    "--repo-type",
-                    spec.repo_type,
-                    "--revision",
-                    "main",
-                    "--commit-message",
-                    "docs: add kleinbem.dev backlink",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            print(
+                f"[hf] ERROR fetching pinned README for {spec.repo_type}:{spec.repo_id}: {exc}"
             )
-            if up.returncode != 0:
-                err_detail = (
-                    up.stderr.strip() or up.stdout.strip() or f"exit {up.returncode}"
-                )
+            failures += 1
+            remaining_drift += 1
+            continue
+
+        line = HF_SPECIAL_BACKLINKS.get(spec.repo_id, HF_DEFAULT_BACKLINK)
+        if original is None:
+            updated = f"# {spec.repo_id}\n\n{line}\n"
+        else:
+            updated = inject_hf_backlink(original, line)
+            if updated == original:
                 print(
-                    f"[hf] ERROR uploading {spec.repo_type}:{spec.repo_id}: {err_detail} "
-                    "(if auth expired, run `hf auth login --force` to refresh write token)"
+                    f"[hf] OK: {spec.repo_type}:{spec.repo_id} already links to kleinbem.dev"
                 )
-                failures += 1
-            else:
-                print(f"[hf] UPDATED: {spec.repo_type}:{spec.repo_id}")
+                continue
 
-    return 1 if failures else 0
+        payload = _build_hf_commit_ndjson(
+            summary="docs: add kleinbem.dev backlink",
+            parent_commit=base_sha,
+            path_in_repo="README.md",
+            content_text=updated,
+        )
+        commit_url = (
+            f"https://huggingface.co/api/{spec.api_plural}/{spec.repo_id}/commit/main"
+        )
+        try:
+            _https_request(
+                "POST",
+                commit_url,
+                headers={
+                    "Authorization": f"Bearer {hf_token}",
+                    "Content-Type": "application/x-ndjson",
+                },
+                body_bytes=payload,
+                timeout_s=20.0,
+            )
+            print(f"[hf] UPDATED: {spec.repo_type}:{spec.repo_id}")
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            print(
+                f"[hf] ERROR committing {spec.repo_type}:{spec.repo_id}: {exc} "
+                "(check HF_CARDS_TOKEN repo-write permission)"
+            )
+            failures += 1
+            remaining_drift += 1
+
+    return SyncResult(errors=failures, drift=remaining_drift)
 
 
-def check_public_web_profiles() -> None:
+def sync_devto_articles(
+    posts: Sequence[BlogPostMeta], *, apply: bool, draft: bool = False
+) -> SyncResult:
+    """Syndicate published kleinbem-site blog posts to DEV.to with canonical_url."""
+    api_key = os.environ.get("DEVTO_API_KEY") or None
+    if not api_key:
+        print("[dev.to] SKIP syndication: DEVTO_API_KEY not set")
+        return SyncResult()
+
+    headers = {
+        "api-key": api_key,
+        "Accept": "application/vnd.forem.api-v1+json",
+    }
+    existing_items: list[dict[str, object]] = []
+    for page in range(1, 51):
+        try:
+            page_raw = _fetch_json(
+                f"https://dev.to/api/articles/me/all?per_page=100&page={page}",
+                headers=headers,
+            )
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            print(f"[dev.to] WARN: cannot list existing articles ({exc})")
+            return SyncResult(errors=1)
+        if not isinstance(page_raw, list):
+            print("[dev.to] WARN: unexpected /api/articles/me/all payload")
+            return SyncResult(errors=1)
+        existing_items.extend(item for item in page_raw if isinstance(item, dict))
+        if len(page_raw) < 100:
+            break
+
+    by_canonical: dict[str, dict[str, object]] = {}
+    for item in existing_items:
+        if isinstance(item.get("canonical_url"), str):
+            by_canonical[_norm_url(str(item["canonical_url"]))] = item
+
+    errors = 0
+    drift = 0
+    write_headers = {**headers, "Content-Type": "application/json"}
+
+    for post in posts:
+        existing = by_canonical.get(_norm_url(post.canonical_url))
+        want_published = not draft
+        article_payload = {
+            "article": {
+                "title": post.title,
+                "description": post.description,
+                "canonical_url": post.canonical_url,
+                "published": want_published,
+                "tags": list(post.tags),
+                "body_markdown": post.body_markdown,
+            }
+        }
+        if existing is None:
+            if not apply:
+                print(f"[dev.to] DRIFT: /blog/{post.slug} not yet syndicated")
+                drift += 1
+                continue
+            try:
+                _https_request(
+                    "POST",
+                    "https://dev.to/api/articles",
+                    headers=write_headers,
+                    body_bytes=json.dumps(article_payload).encode(),
+                )
+                print(f"[dev.to] CREATED: /blog/{post.slug}")
+            except (http.client.HTTPException, OSError, ValueError) as exc:
+                print(f"[dev.to] ERROR creating /blog/{post.slug}: {exc}")
+                errors += 1
+            continue
+
+        existing_body = str(existing.get("body_markdown") or "").strip()
+        same = (
+            str(existing.get("title") or "") == post.title
+            and str(existing.get("description") or "") == post.description
+            and bool(existing.get("published")) == want_published
+            and existing_body == post.body_markdown.strip()
+        )
+        if same:
+            print(f"[dev.to] OK: /blog/{post.slug} matches canonical post")
+            continue
+        if not apply:
+            print(
+                f"[dev.to] DRIFT: /blog/{post.slug} content/metadata differs on DEV.to"
+            )
+            drift += 1
+            continue
+
+        article_id = existing.get("id")
+        if not isinstance(article_id, int):
+            print(f"[dev.to] ERROR: missing integer article id for /blog/{post.slug}")
+            errors += 1
+            continue
+        try:
+            _https_request(
+                "PUT",
+                f"https://dev.to/api/articles/{article_id}",
+                headers=write_headers,
+                body_bytes=json.dumps(article_payload).encode(),
+            )
+            print(f"[dev.to] UPDATED: /blog/{post.slug} (id={article_id})")
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            print(f"[dev.to] ERROR updating /blog/{post.slug}: {exc}")
+            errors += 1
+
+    return SyncResult(errors=errors, drift=drift)
+
+
+def check_profile_readmes(posts: Sequence[BlogPostMeta]) -> SyncResult:
+    """Verify published blog posts are cross-linked from personal and org GitHub READMEs."""
+    errors = 0
+    drift = 0
+    for label, raw_url in PROFILE_READMES:
+        try:
+            content = _fetch_https_text(raw_url, timeout_s=15.0)
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            print(f"[readme] WARN: cannot fetch {label} ({exc})")
+            errors += 1
+            continue
+
+        missing_slugs = [p.slug for p in posts if f"/blog/{p.slug}" not in content]
+        if not missing_slugs:
+            print(f"[readme] OK: {label} links all {len(posts)} published blog post(s)")
+        else:
+            drift += len(missing_slugs)
+            print(
+                f"[readme] DRIFT: {label} missing blog link(s): {', '.join(missing_slugs)}"
+            )
+
+    return SyncResult(errors=errors, drift=drift)
+
+
+def check_public_web_profiles() -> SyncResult:
     """Read-only status check for public JSON profiles without local write tokens."""
+    errors = 0
+    drift = 0
     try:
         devto = _fetch_json("https://dev.to/api/users/by_username?url=kleinbem")
         if isinstance(devto, dict):
@@ -643,6 +977,7 @@ def check_public_web_profiles() -> None:
                 )
     except (http.client.HTTPException, OSError, ValueError) as exc:
         print(f"[dev.to] WARN: {exc}")
+        errors += 1
 
     try:
         disc = _fetch_json("https://discourse.nixos.org/u/kleinbem.json")
@@ -656,6 +991,9 @@ def check_public_web_profiles() -> None:
                 print("[discourse.nixos.org] OK: public profile visible")
     except (http.client.HTTPException, OSError, ValueError) as exc:
         print(f"[discourse.nixos.org] WARN: {exc}")
+        errors += 1
+
+    return SyncResult(errors=errors, drift=drift)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -666,19 +1004,46 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Apply changes to API-backed profiles (default is read-only drift report).",
     )
+    parser.add_argument(
+        "--syndicate-devto",
+        action="store_true",
+        help="Audit/sync published blog posts to DEV.to when DEVTO_API_KEY is set.",
+    )
+    parser.add_argument(
+        "--devto-draft",
+        action="store_true",
+        help="Create/update DEV.to articles as drafts instead of published.",
+    )
+    parser.add_argument(
+        "--fail-on-drift",
+        action="store_true",
+        help="Exit 2 when actionable drift remains after the pass (for CI alert jobs).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point."""
+    """Entry point. Returns 0 (clean), 1 (error), or 2 (drift with --fail-on-drift)."""
     args = parse_args(argv)
     repo_root = Path(__file__).resolve().parent.parent
     ssot = load_ssot(repo_root)
+    posts = load_published_posts(repo_root)
 
-    rc_gh = sync_github(ssot, apply=args.apply)
-    rc_hf = sync_huggingface_cards(apply=args.apply)
-    check_public_web_profiles()
-    return 1 if (rc_gh or rc_hf) else 0
+    res = SyncResult()
+    res = res.combine(sync_github(ssot, apply=args.apply))
+    res = res.combine(sync_huggingface_cards(apply=args.apply))
+    res = res.combine(check_profile_readmes(posts))
+    if args.syndicate_devto:
+        res = res.combine(
+            sync_devto_articles(posts, apply=args.apply, draft=args.devto_draft)
+        )
+    res = res.combine(check_public_web_profiles())
+
+    if res.errors:
+        return 1
+    if args.fail_on_drift and res.drift:
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
