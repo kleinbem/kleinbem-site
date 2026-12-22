@@ -5,13 +5,16 @@ name: Sync External Profiles
 # platform skips cleanly when its optional Actions secret is unset.
 
 on:
-  workflow_run:
-    workflows:
-      - CI
-    types:
-      - completed
-    branches:
-      - main
+  workflow_call:
+    secrets:
+      GH_PROFILE_TOKEN:
+        required: false
+      HF_CARDS_TOKEN:
+        required: false
+      DEVTO_API_KEY:
+        required: false
+      NTFY_ALERT_TOPIC:
+        required: false
   schedule:
     - cron: '0 8 * * 1' # Mondays 08:00 UTC
   workflow_dispatch:
@@ -23,16 +26,12 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: sync-profiles
-  cancel-in-progress: false
-
 jobs:
   sync:
-    if: >-
-      github.event_name != 'workflow_run'
-      || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
+    concurrency:
+      group: sync-profiles
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:

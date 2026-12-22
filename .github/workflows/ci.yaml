@@ -51,3 +51,15 @@ jobs:
             require("node:fs").writeFileSync(process.argv[1], JSON.stringify(values), { mode: 0o600 });
           ' "$secrets"
           npx cf deploy --prebuilt --secrets-file "$secrets"
+
+  sync-profiles:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sync-profiles.yaml
+    secrets:
+      GH_PROFILE_TOKEN: ${{ secrets.GH_PROFILE_TOKEN }}
+      HF_CARDS_TOKEN: ${{ secrets.HF_CARDS_TOKEN }}
+      DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
+      NTFY_ALERT_TOPIC: ${{ secrets.NTFY_ALERT_TOPIC }}
