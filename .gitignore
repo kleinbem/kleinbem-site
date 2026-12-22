@@ -1,5 +1,6 @@
 # build output
 .svelte-kit/
+dist/
 # cf build output, generated types and local state
 .cloudflare/
 # real Authentik/Resend/Turnstile secrets for local `vite dev` /

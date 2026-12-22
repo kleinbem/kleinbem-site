@@ -29,6 +29,7 @@ jobs:
           # No cache: PR runs could plant packages the main deploy restores.
           package-manager-cache: false
       - run: npm ci
+      - run: npm run test:scripts
       - run: npm run build
 
       # Deploys the built Worker, main only. The secrets go up with the

@@ -11,7 +11,9 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync",
     "check": "web-config check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "sync:profiles": "python3 scripts/sync_profiles.py"
+    "build:cv": "python3 scripts/build_cv.py",
+    "sync:profiles": "python3 scripts/sync_profiles.py",
+    "test:scripts": "python3 -m unittest discover -s scripts -p 'test_*.py'"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",

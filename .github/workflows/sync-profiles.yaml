@@ -1,0 +1,107 @@
+name: Sync External Profiles
+
+# Keeps API-backed profiles aligned with kleinbem-site SSOT on pushes to main
+# and runs a weekly drift audit with best-effort ntfy alerting. Each external
+# platform skips cleanly when its optional Actions secret is unset.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/lib/data/**'
+      - 'src/lib/blog/posts/**'
+      - 'scripts/sync_profiles.py'
+  schedule:
+    - cron: '0 8 * * 1' # Mondays 08:00 UTC
+  workflow_dispatch:
+    inputs:
+      syndicate_devto:
+        description: 'Also create/update canonical DEV.to cross-posts (requires DEVTO_API_KEY)'
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: sync-profiles
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Sync & audit external profiles
+        id: sync
+        env:
+          GH_PROFILE_TOKEN: ${{ secrets.GH_PROFILE_TOKEN }}
+          HF_CARDS_TOKEN: ${{ secrets.HF_CARDS_TOKEN }}
+          DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
+          SYNDICATE_DEVTO: ${{ github.event_name != 'workflow_dispatch' || inputs.syndicate_devto == true }}
+        run: |
+          set -euo pipefail
+          args=(--apply --fail-on-drift)
+          if [ "${SYNDICATE_DEVTO:-false}" = "true" ] && [ -n "${DEVTO_API_KEY:-}" ]; then
+            args+=(--syndicate-devto)
+          fi
+          set +e
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/sync_profiles.py "${args[@]}" 2>&1 | tee sync.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            status=clean
+          elif [ "$rc" -eq 2 ]; then
+            status=drift
+          else
+            status=error
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          {
+            echo "## External Profile Sync — $status"
+            echo '```'
+            tail -c 40000 sync.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
+
+      - name: Alert on drift or error via ntfy (best-effort)
+        if: >-
+          always()
+          && (steps.sync.outputs.status == 'drift' || steps.sync.outputs.status == 'error')
+        continue-on-error: true
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_ALERT_TOPIC }}
+          SYNC_STATUS: ${{ steps.sync.outputs.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_TOPIC:-}" ]; then
+            echo "NTFY_ALERT_TOPIC not set — skipping alert."
+            exit 0
+          fi
+          if [ "$SYNC_STATUS" = "error" ]; then
+            title="kleinbem-site: profile sync ERRORED"
+            body="External profile sync failed — inspect the GitHub Actions log."
+          else
+            title="kleinbem-site: external profile DRIFT detected"
+            body="One or more external profiles or READMEs drifted from kleinbem.dev SSOT."
+          fi
+          curl -fsS --max-time 15 \
+            -H "Title: $title" \
+            -H "Tags: warning" \
+            -H "Priority: default" \
+            -d "$body Run: $RUN_URL" \
+            "https://ntfy.kleinbem.dev/$NTFY_TOPIC"
