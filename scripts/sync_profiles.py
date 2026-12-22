@@ -300,15 +300,24 @@ def _strip_unquoted_yaml_comment(value: str) -> str:
         return ""
     if stripped[0] in ('"', "'"):
         quote = stripped[0]
+        idx = 1
         escaped = False
-        for idx in range(1, len(stripped)):
+        while idx < len(stripped):
             ch = stripped[idx]
-            if quote == '"' and ch == "\\" and not escaped:
-                escaped = True
-                continue
-            if ch == quote and not escaped:
+            if quote == '"':
+                if ch == "\\" and not escaped:
+                    escaped = True
+                    idx += 1
+                    continue
+                if ch == '"' and not escaped:
+                    return stripped[: idx + 1]
+                escaped = False
+            elif ch == "'":
+                if idx + 1 < len(stripped) and stripped[idx + 1] == "'":
+                    idx += 2
+                    continue
                 return stripped[: idx + 1]
-            escaped = False
+            idx += 1
         return stripped
     comment_match = re.search(r"(?:^|\s)#.*$", stripped)
     if comment_match:
@@ -326,6 +335,8 @@ def _unquote_yaml_scalar(value: str) -> str:
                     return decoded
             except json.JSONDecodeError:
                 pass
+        if stripped[0] == "'":
+            return stripped[1:-1].replace("''", "'")
         return stripped[1:-1]
     return stripped
 
@@ -361,6 +372,8 @@ def parse_blog_post(path: Path) -> BlogPostMeta | None:
     in_tags_list = False
     for line in fm_block.splitlines():
         if in_tags_list:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
             item_match = re.match(r"^\s*-\s+(.+)$", line)
             if item_match:
                 tags.append(_unquote_yaml_scalar(item_match.group(1)))
@@ -1038,7 +1051,7 @@ def sync_devto_articles(
             errors += 1
 
     active_canonicals = {_norm_url(post.canonical_url) for post in posts}
-    site_blog_prefix = _norm_url(f"{SITE_URL}/blog/")
+    site_blog_prefix = f"{_norm_url(f'{SITE_URL}/blog')}/"
     for canonical, item in by_canonical.items():
         if (
             canonical.startswith(site_blog_prefix)
