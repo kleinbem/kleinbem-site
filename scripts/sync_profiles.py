@@ -174,7 +174,11 @@ def _https_request(
         finally:
             conn.close()
 
-        if method == "GET" and status in (301, 302, 303, 307, 308) and location:
+        if (
+            method in ("GET", "HEAD")
+            and status in (301, 302, 303, 307, 308)
+            and location
+        ):
             next_url = urllib.parse.urljoin(current, location)
             if urllib.parse.urlsplit(next_url).netloc.lower() != parts.netloc.lower():
                 req_headers = {
@@ -1002,6 +1006,16 @@ def sync_devto_articles(
         if not apply:
             print(
                 f"[dev.to] DRIFT: /blog/{post.slug} content/metadata differs on DEV.to"
+            )
+            drift += 1
+            continue
+        if (
+            want_published
+            and not bool(existing.get("published"))
+            and not _canonical_url_is_live(post.canonical_url)
+        ):
+            print(
+                f"[dev.to] DRIFT: skipping /blog/{post.slug} — canonical URL is not live yet ({post.canonical_url})"
             )
             drift += 1
             continue
