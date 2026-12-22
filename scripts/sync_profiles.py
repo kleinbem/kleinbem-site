@@ -175,7 +175,14 @@ def _https_request(
             conn.close()
 
         if method == "GET" and status in (301, 302, 303, 307, 308) and location:
-            current = urllib.parse.urljoin(current, location)
+            next_url = urllib.parse.urljoin(current, location)
+            if urllib.parse.urlsplit(next_url).netloc.lower() != parts.netloc.lower():
+                req_headers = {
+                    k: v
+                    for k, v in req_headers.items()
+                    if k.lower() not in {"authorization", "api-key", "cookie"}
+                }
+            current = next_url
             continue
         decoded = raw_body.decode("utf-8", errors="replace")
         if not (200 <= status < 300):
@@ -282,8 +289,31 @@ def load_ssot(repo_root: Path) -> SsotProfile:
     )
 
 
-def _unquote_yaml_scalar(value: str) -> str:
+def _strip_unquoted_yaml_comment(value: str) -> str:
+    """Strip an unquoted YAML inline comment (`# ...` preceded by whitespace)."""
     stripped = value.strip()
+    if not stripped:
+        return ""
+    if stripped[0] in ('"', "'"):
+        quote = stripped[0]
+        escaped = False
+        for idx in range(1, len(stripped)):
+            ch = stripped[idx]
+            if quote == '"' and ch == "\\" and not escaped:
+                escaped = True
+                continue
+            if ch == quote and not escaped:
+                return stripped[: idx + 1]
+            escaped = False
+        return stripped
+    comment_match = re.search(r"(?:^|\s)#.*$", stripped)
+    if comment_match:
+        return stripped[: comment_match.start()].strip()
+    return stripped
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    stripped = _strip_unquoted_yaml_comment(value)
     if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ('"', "'"):
         if stripped[0] == '"':
             try:
@@ -294,6 +324,12 @@ def _unquote_yaml_scalar(value: str) -> str:
                 pass
         return stripped[1:-1]
     return stripped
+
+
+def _is_yaml_bool_true(raw_value: str) -> bool:
+    """Match gray-matter/js-yaml boolean `true` semantics (unquoted only)."""
+    cleaned = _strip_unquoted_yaml_comment(raw_value)
+    return cleaned in {"true", "True", "TRUE"}
 
 
 def _normalize_devto_tags(raw_tags: Sequence[str]) -> tuple[str, ...]:
@@ -316,6 +352,7 @@ def parse_blog_post(path: Path) -> BlogPostMeta | None:
         return None
     fm_block, body = fm_match.group(1), fm_match.group(2).strip()
     meta: dict[str, str] = {}
+    raw_meta: dict[str, str] = {}
     tags: list[str] = []
     in_tags_list = False
     for line in fm_block.splitlines():
@@ -330,18 +367,20 @@ def parse_blog_post(path: Path) -> BlogPostMeta | None:
             continue
         key, val = kv.group(1), kv.group(2).strip()
         if key == "tags":
-            if val.startswith("[") and val.endswith("]"):
+            clean_val = _strip_unquoted_yaml_comment(val)
+            if clean_val.startswith("[") and clean_val.endswith("]"):
                 tags.extend(
                     _unquote_yaml_scalar(part)
-                    for part in val[1:-1].split(",")
+                    for part in clean_val[1:-1].split(",")
                     if part.strip()
                 )
-            elif not val:
+            elif not clean_val:
                 in_tags_list = True
         else:
+            raw_meta[key] = val
             meta[key] = _unquote_yaml_scalar(val)
 
-    if meta.get("draft", "").lower() == "true":
+    if _is_yaml_bool_true(raw_meta.get("draft", "")):
         return None
     title = meta.get("title")
     description = meta.get("description", "")
@@ -829,8 +868,29 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
     return SyncResult(errors=failures, drift=remaining_drift)
 
 
+def _canonical_url_is_live(url: str) -> bool:
+    """Return True when the canonical blog page is live (HTTP 2xx) on kleinbem.dev."""
+    try:
+        _https_request("HEAD", url, timeout_s=10.0)
+    except HttpStatusError as exc:
+        if exc.status == 405:
+            try:
+                _https_request("GET", url, timeout_s=10.0)
+            except (http.client.HTTPException, OSError, ValueError):
+                return False
+            return True
+        return False
+    except (http.client.HTTPException, OSError, ValueError):
+        return False
+    return True
+
+
 def sync_devto_articles(
-    posts: Sequence[BlogPostMeta], *, apply: bool, draft: bool = False
+    posts: Sequence[BlogPostMeta],
+    *,
+    expected_username: str,
+    apply: bool,
+    draft: bool = False,
 ) -> SyncResult:
     """Syndicate published kleinbem-site blog posts to DEV.to with canonical_url."""
     api_key = os.environ.get("DEVTO_API_KEY") or None
@@ -842,6 +902,18 @@ def sync_devto_articles(
         "api-key": api_key,
         "Accept": "application/vnd.forem.api-v1+json",
     }
+    try:
+        me = _fetch_json("https://dev.to/api/users/me", headers=headers)
+    except (http.client.HTTPException, OSError, ValueError) as exc:
+        print(f"[dev.to] WARN: cannot verify authenticated user ({exc})")
+        return SyncResult(errors=1)
+    if not isinstance(me, dict) or me.get("username") != expected_username:
+        print(
+            f"[dev.to] ERROR: DEVTO_API_KEY belongs to {me.get('username') if isinstance(me, dict) else None!r}, "
+            f"expected {expected_username!r}; refusing to write"
+        )
+        return SyncResult(errors=1)
+
     existing_items: list[dict[str, object]] = []
     for page in range(1, 51):
         try:
@@ -886,6 +958,12 @@ def sync_devto_articles(
                 print(f"[dev.to] DRIFT: /blog/{post.slug} not yet syndicated")
                 drift += 1
                 continue
+            if want_published and not _canonical_url_is_live(post.canonical_url):
+                print(
+                    f"[dev.to] DRIFT: skipping /blog/{post.slug} — canonical URL is not live yet ({post.canonical_url})"
+                )
+                drift += 1
+                continue
             try:
                 _https_request(
                     "POST",
@@ -900,10 +978,22 @@ def sync_devto_articles(
             continue
 
         existing_body = str(existing.get("body_markdown") or "").strip()
+        raw_existing_tags = existing.get("tag_list")
+        if isinstance(raw_existing_tags, list):
+            norm_existing_tags = _normalize_devto_tags(
+                [str(t) for t in raw_existing_tags]
+            )
+        elif isinstance(raw_existing_tags, str):
+            norm_existing_tags = _normalize_devto_tags(
+                [t.strip() for t in raw_existing_tags.split(",") if t.strip()]
+            )
+        else:
+            norm_existing_tags = ()
         same = (
             str(existing.get("title") or "") == post.title
             and str(existing.get("description") or "") == post.description
             and bool(existing.get("published")) == want_published
+            and frozenset(norm_existing_tags) == frozenset(post.tags)
             and existing_body == post.body_markdown.strip()
         )
         if same:
@@ -933,7 +1023,26 @@ def sync_devto_articles(
             print(f"[dev.to] ERROR updating /blog/{post.slug}: {exc}")
             errors += 1
 
+    active_canonicals = {_norm_url(post.canonical_url) for post in posts}
+    site_blog_prefix = _norm_url(f"{SITE_URL}/blog/")
+    for canonical, item in by_canonical.items():
+        if (
+            canonical.startswith(site_blog_prefix)
+            and canonical not in active_canonicals
+            and bool(item.get("published"))
+        ):
+            print(
+                f"[dev.to] DRIFT: published DEV.to article {canonical} is no longer in published posts (withdraw manually if intended)"
+            )
+            drift += 1
+
     return SyncResult(errors=errors, drift=drift)
+
+
+def _readme_links_post(content: str, slug: str) -> bool:
+    """Return True when README content links to the exact canonical blog slug."""
+    pattern = rf"{re.escape(SITE_URL)}/blog/{re.escape(slug)}(?![A-Za-z0-9_-])"
+    return re.search(pattern, content) is not None
 
 
 def check_profile_readmes(posts: Sequence[BlogPostMeta]) -> SyncResult:
@@ -948,7 +1057,9 @@ def check_profile_readmes(posts: Sequence[BlogPostMeta]) -> SyncResult:
             errors += 1
             continue
 
-        missing_slugs = [p.slug for p in posts if f"/blog/{p.slug}" not in content]
+        missing_slugs = [
+            p.slug for p in posts if not _readme_links_post(content, p.slug)
+        ]
         if not missing_slugs:
             print(f"[readme] OK: {label} links all {len(posts)} published blog post(s)")
         else:
@@ -972,6 +1083,7 @@ def check_public_web_profiles() -> SyncResult:
             if summary and website and "kleinbem.dev" in str(website):
                 print("[dev.to] OK: bio and website_url populated")
             else:
+                drift += 1
                 print(
                     f"[dev.to] MANUAL: summary={bool(summary)} website_url={website!r}"
                 )
@@ -984,6 +1096,7 @@ def check_public_web_profiles() -> SyncResult:
         if isinstance(disc, dict) and isinstance(disc.get("user"), dict):
             user = disc["user"]
             if user.get("profile_hidden") is True:
+                drift += 1
                 print(
                     "[discourse.nixos.org] MANUAL: profile_hidden=True (uncheck in Preferences -> Interface)"
                 )
@@ -1035,7 +1148,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     res = res.combine(check_profile_readmes(posts))
     if args.syndicate_devto:
         res = res.combine(
-            sync_devto_articles(posts, apply=args.apply, draft=args.devto_draft)
+            sync_devto_articles(
+                posts,
+                expected_username=ssot.github_login,
+                apply=args.apply,
+                draft=args.devto_draft,
+            )
         )
     res = res.combine(check_public_web_profiles())
 

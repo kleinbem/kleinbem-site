@@ -65,10 +65,24 @@ class SyncProfilesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             draft_md = Path(tmp) / "draft-post.md"
             draft_md.write_text(
-                '---\ntitle: "Draft"\ndescription: "WIP"\npubDate: 2026-12-22\ndraft: true\n---\nBody\n',
+                '---\ntitle: "Draft"\ndescription: "WIP"\npubDate: 2026-12-22\ndraft: true # work in progress\n---\nBody\n',
                 encoding="utf-8",
             )
             self.assertIsNone(sync_profiles.parse_blog_post(draft_md))
+
+    def test_readme_links_post_requires_exact_slug_boundary(self) -> None:
+        readme = (
+            "Read [post](https://www.kleinbem.dev/blog/mesh-distill-plugin-orin-nano)."
+        )
+        self.assertTrue(
+            sync_profiles._readme_links_post(readme, "mesh-distill-plugin-orin-nano")
+        )
+        self.assertFalse(sync_profiles._readme_links_post(readme, "mesh-distill"))
+        self.assertFalse(
+            sync_profiles._readme_links_post(
+                "https://evil.example/blog/mesh-distill", "mesh-distill"
+            )
+        )
 
     def test_load_ssot_reads_typescript_modules(self) -> None:
         ssot = sync_profiles.load_ssot(REPO_ROOT)
@@ -116,6 +130,7 @@ class BuildCvTests(unittest.TestCase):
             self.assertIn("Martin Kleinberger", txt)
             self.assertIn("Mesh-LLM and Nixpkgs maintainer", txt)
             self.assertIn("nix-surveyor", txt)
+            self.assertIn("Advanced Software Engineering", txt)
             self.assertNotIn("+353", txt)
 
             with zipfile.ZipFile(out_dir / "Martin_Kleinberger_CV_2026_ATS.docx") as zf:

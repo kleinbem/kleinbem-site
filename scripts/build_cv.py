@@ -569,6 +569,7 @@ def write_ats_txt(bundle: CvBundle, priv: PrivateContact, out_path: Path) -> Non
         ["", "EDUCATION"]
         + [
             f"- {e['degree']} — {e['institution']}, {e['location']} ({e['period']})"
+            f"{f' ({e["focus"]})' if e.get('focus') else ''}"
             for e in bundle.education
         ]
     )
@@ -594,6 +595,7 @@ def build_all(
     *,
     private_config: Path | None,
     skip_pdf: bool = False,
+    skip_photo: bool = False,
     sync_gdrive_dir: Path | None = None,
 ) -> list[Path]:
     """Build CV files from repo_root into out_dir and optionally copy to Google Drive."""
@@ -616,10 +618,14 @@ def build_all(
             _convert_html_to_pdf(plain_html, "cv_2026_plain", pdf_path, tmp_dir)
             outputs.append(pdf_path)
 
-            avatar_b64 = _build_circular_avatar_b64(
-                repo_root / "static" / "avatar.jpg", tmp_dir
-            )
-            if avatar_b64 is not None:
+            if not skip_photo:
+                avatar_src = repo_root / "static" / "avatar.jpg"
+                avatar_b64 = _build_circular_avatar_b64(avatar_src, tmp_dir)
+                if avatar_b64 is None:
+                    raise RuntimeError(
+                        f"Failed to build circular avatar from {avatar_src} "
+                        "(ensure static/avatar.jpg and ImageMagick `magick` are available, or pass --skip-photo)."
+                    )
                 photo_html = render_cv_html(bundle, priv, avatar_png_b64=avatar_b64)
                 photo_pdf = out_dir / "Martin_Kleinberger_CV_2026_Photo.pdf"
                 _convert_html_to_pdf(photo_html, "cv_2026_photo", photo_pdf, tmp_dir)
@@ -654,6 +660,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Generate ATS DOCX and TXT only (skip LibreOffice PDF rendering).",
     )
     parser.add_argument(
+        "--skip-photo",
+        action="store_true",
+        help="Skip building the photo PDF variant (useful when ImageMagick is absent).",
+    )
+    parser.add_argument(
         "--sync-gdrive",
         action="store_true",
         help=f"Copy generated CV files to {DEFAULT_GDRIVE_DIR}.",
@@ -672,6 +683,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_dir,
         private_config=args.private_config,
         skip_pdf=args.skip_pdf,
+        skip_photo=args.skip_photo,
         sync_gdrive_dir=sync_dir,
     )
     print("Generated CVs:", [p.name for p in outputs])

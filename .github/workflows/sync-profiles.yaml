@@ -23,6 +23,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: sync-profiles
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -33,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@8fccf151e3ba805825da76410c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
@@ -46,13 +50,15 @@ jobs:
           DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
           SYNDICATE_DEVTO: ${{ github.event_name != 'workflow_dispatch' || inputs.syndicate_devto == true }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           args=(--apply --fail-on-drift)
           if [ "${SYNDICATE_DEVTO:-false}" = "true" ] && [ -n "${DEVTO_API_KEY:-}" ]; then
             args+=(--syndicate-devto)
           fi
+          set +e
           PYTHONDONTWRITEBYTECODE=1 python3 scripts/sync_profiles.py "${args[@]}" 2>&1 | tee sync.log
           rc=${PIPESTATUS[0]}
+          set -e
           if [ "$rc" -eq 0 ]; then
             status=clean
           elif [ "$rc" -eq 2 ]; then
@@ -67,7 +73,9 @@ jobs:
             tail -c 40000 sync.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          [ "$rc" -eq 1 ] && exit 1 || exit 0
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
 
       - name: Alert on drift or error via ntfy (best-effort)
         if: >-
