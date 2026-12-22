@@ -1,17 +1,17 @@
 name: Sync External Profiles
 
-# Keeps API-backed profiles aligned with kleinbem-site SSOT on pushes to main
+# Keeps API-backed profiles aligned with kleinbem-site SSOT after main deploys
 # and runs a weekly drift audit with best-effort ntfy alerting. Each external
 # platform skips cleanly when its optional Actions secret is unset.
 
 on:
-  push:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
     branches:
       - main
-    paths:
-      - 'src/lib/data/**'
-      - 'src/lib/blog/posts/**'
-      - 'scripts/sync_profiles.py'
   schedule:
     - cron: '0 8 * * 1' # Mondays 08:00 UTC
   workflow_dispatch:
@@ -29,6 +29,9 @@ concurrency:
 
 jobs:
   sync:
+    if: >-
+      github.event_name != 'workflow_run'
+      || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: read
