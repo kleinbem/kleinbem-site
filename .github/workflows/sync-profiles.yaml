@@ -6,6 +6,11 @@ name: Sync External Profiles
 
 on:
   workflow_call:
+    inputs:
+      allow_failure:
+        description: 'Avoid failing the caller workflow when an external API fails (ntfy still alerts)'
+        type: boolean
+        default: false
     secrets:
       GH_PROFILE_TOKEN:
         required: false
@@ -29,6 +34,7 @@ permissions: {}
 jobs:
   sync:
     runs-on: ubuntu-latest
+    continue-on-error: ${{ github.event_name == 'workflow_call' && inputs.allow_failure }}
     concurrency:
       group: sync-profiles
       cancel-in-progress: false

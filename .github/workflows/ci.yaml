@@ -19,9 +19,12 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    outputs:
+      sync_needed: ${{ steps.sync-filter.outputs.needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -52,12 +55,30 @@ jobs:
           ' "$secrets"
           npx cf deploy --prebuilt --secrets-file "$secrets"
 
+      - name: Check whether SSOT or blog files changed
+        id: sync-filter
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          needed=false
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            needed=true
+          elif git diff --name-only "$BEFORE" "$SHA" -- src/lib/data src/lib/blog/posts scripts/sync_profiles.py | grep -q .; then
+            needed=true
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
   sync-profiles:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.build.outputs.sync_needed == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/sync-profiles.yaml
+    with:
+      allow_failure: true
     secrets:
       GH_PROFILE_TOKEN: ${{ secrets.GH_PROFILE_TOKEN }}
       HF_CARDS_TOKEN: ${{ secrets.HF_CARDS_TOKEN }}
