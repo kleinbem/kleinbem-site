@@ -1,17 +1,25 @@
 name: Sync External Profiles
 
-# Keeps API-backed profiles aligned with kleinbem-site SSOT on pushes to main
+# Keeps API-backed profiles aligned with kleinbem-site SSOT after main deploys
 # and runs a weekly drift audit with best-effort ntfy alerting. Each external
 # platform skips cleanly when its optional Actions secret is unset.
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'src/lib/data/**'
-      - 'src/lib/blog/posts/**'
-      - 'scripts/sync_profiles.py'
+  workflow_call:
+    inputs:
+      allow_failure:
+        description: 'Avoid failing the caller workflow when an external API fails (ntfy still alerts)'
+        type: boolean
+        default: false
+    secrets:
+      GH_PROFILE_TOKEN:
+        required: false
+      HF_CARDS_TOKEN:
+        required: false
+      DEVTO_API_KEY:
+        required: false
+      NTFY_ALERT_TOPIC:
+        required: false
   schedule:
     - cron: '0 8 * * 1' # Mondays 08:00 UTC
   workflow_dispatch:
@@ -23,13 +31,13 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: sync-profiles
-  cancel-in-progress: false
-
 jobs:
   sync:
     runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow_failure == true }}
+    concurrency:
+      group: sync-profiles
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:
