@@ -12,7 +12,8 @@ const CONTENT_SECURITY_POLICY = [
 	'frame-src https://challenges.cloudflare.com',
 	"object-src 'none'",
 	"base-uri 'self'",
-	"frame-ancestors 'none'"
+	"frame-ancestors 'none'",
+	"form-action 'self'"
 ].join('; ');
 
 const SECURITY_HEADERS: Record<string, string> = {
