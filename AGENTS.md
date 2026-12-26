@@ -1,3 +1,7 @@
+# AGENTS.md
+
+See `docs/architecture.md` for module boundaries, data SSOT layout, and invariants.
+
 ## Development
 
 `npm run dev` (Vite) runs in the foreground — there's no built-in background-daemon

@@ -1,0 +1,6 @@
+package-lock.json
+.wrangler/**
+.agents/**
+.claude/**
+docs/**
+static/llms.txt
