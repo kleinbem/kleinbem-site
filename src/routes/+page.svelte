@@ -51,7 +51,7 @@
 	<div class="mx-auto max-w-3xl px-6 pt-20 pb-16">
 		<div class="flex flex-col-reverse items-start justify-between gap-6 sm:flex-row sm:items-center">
 			<div>
-				<p class="mb-4 font-mono text-xs uppercase tracking-[0.2em] text-accent">
+				<p class="mb-4 font-mono text-xs uppercase tracking-[0.2em] text-accent-soft-fg">
 					{site.location}
 				</p>
 				<h1 class="text-4xl font-semibold leading-[1.1] tracking-tight text-heading sm:text-5xl">
@@ -83,7 +83,7 @@
 			</a>
 			<a
 				href="/services"
-				class="inline-flex items-center rounded-full border border-outline px-6 py-2.5 text-sm font-medium text-accent transition-colors hover:bg-accent-soft"
+				class="inline-flex items-center rounded-full border border-outline px-6 py-2.5 text-sm font-medium text-accent-soft-fg transition-colors hover:bg-accent-soft"
 			>
 				View services
 			</a>
@@ -111,8 +111,8 @@
 				class="group flex flex-col justify-between rounded-xl bg-surface p-5 shadow-elevation-1 transition-shadow hover:shadow-elevation-2"
 			>
 				<div>
-					<p class="font-mono text-[11px] text-accent">{item.metric}</p>
-					<h3 class="mt-1.5 font-medium text-heading group-hover:text-accent">{item.title}</h3>
+					<p class="font-mono text-[11px] text-accent-soft-fg">{item.metric}</p>
+					<h3 class="mt-1.5 font-medium text-heading group-hover:text-accent-soft-fg">{item.title}</h3>
 					<p class="mt-2 text-xs leading-relaxed text-muted">{item.summary}</p>
 				</div>
 				<span class="mt-4 text-xs font-medium text-muted transition-colors group-hover:text-heading">

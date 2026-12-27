@@ -1,33 +1,15 @@
 import { env } from 'cloudflare:workers';
 import type { RequestHandler } from './$types';
+import {
+	buildContactEmail,
+	parseContactBody,
+	validateContactFields,
+	type ContactBody
+} from '#lib/server/contact.js';
 
 export const prerender = false;
 
-// company is a hidden honeypot field: real visitors never fill it in.
-const FIELD_LIMITS = {
-	name: 200,
-	email: 320,
-	message: 10_000,
-	company: 200,
-	turnstileToken: 4096
-} as const;
-type ContactBody = Partial<Record<keyof typeof FIELD_LIMITS, string>>;
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CONTACT_TO = 'martin.kleinberger@kleinbem.dev';
 const UPSTREAM_TIMEOUT_MS = 10_000;
-
-function parseBody(raw: unknown): ContactBody | null {
-	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-	const body: ContactBody = {};
-	for (const [field, limit] of Object.entries(FIELD_LIMITS) as [keyof ContactBody, number][]) {
-		const value = (raw as Record<string, unknown>)[field];
-		if (value === undefined || value === null) continue;
-		if (typeof value !== 'string' || value.length > limit) return null;
-		body[field] = value;
-	}
-	return body;
-}
 
 async function verifyTurnstile(
 	token: string,
@@ -50,10 +32,13 @@ async function verifyTurnstile(
 	}
 }
 
-// The home page asks this before showing the form. Pages reads secrets at deploy
+// The home page asks this before showing the form. Workers reads secrets at deploy
 // time: to enable it, add RESEND_API_KEY to ci.yaml's secret push, then deploy.
 export const GET: RequestHandler = async () =>
-	Response.json({ enabled: Boolean(env.RESEND_API_KEY) }, { headers: { 'Cache-Control': 'no-store' } });
+	Response.json(
+		{ enabled: Boolean(env.RESEND_API_KEY) },
+		{ headers: { 'Cache-Control': 'no-store' } }
+	);
 
 export const POST: RequestHandler = async ({ request }) => {
 	if (!env.RESEND_API_KEY) {
@@ -62,7 +47,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	let body: ContactBody | null;
 	try {
-		body = parseBody(await request.json());
+		body = parseContactBody(await request.json());
 	} catch {
 		body = null;
 	}
@@ -70,24 +55,23 @@ export const POST: RequestHandler = async ({ request }) => {
 		return Response.json({ error: 'Invalid request body' }, { status: 400 });
 	}
 
-	const { name, email, message, company, turnstileToken } = body;
-
-	if (company) {
+	if (body.company) {
 		// Bot filled the honeypot — pretend success, drop it silently.
 		return Response.json({ ok: true });
 	}
 
 	if (env.TURNSTILE_SECRET_KEY) {
 		const ip = request.headers.get('CF-Connecting-IP');
-		const ok = turnstileToken
-			? await verifyTurnstile(turnstileToken, env.TURNSTILE_SECRET_KEY, ip)
+		const ok = body.turnstileToken
+			? await verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip)
 			: false;
 		if (!ok) {
 			return Response.json({ error: 'Verification failed — please try again' }, { status: 400 });
 		}
 	}
 
-	if (!name?.trim() || !message?.trim() || !EMAIL_RE.test(email ?? '')) {
+	const valid = validateContactFields(body);
+	if (!valid) {
 		return Response.json({ error: 'Missing or invalid fields' }, { status: 400 });
 	}
 
@@ -99,13 +83,7 @@ export const POST: RequestHandler = async ({ request }) => {
 				Authorization: `Bearer ${env.RESEND_API_KEY}`,
 				'Content-Type': 'application/json'
 			},
-			body: JSON.stringify({
-				from: 'kleinbem.dev contact form <contact@kleinbem.dev>',
-				to: CONTACT_TO,
-				reply_to: email,
-				subject: `Website contact from ${name}`,
-				text: `${message}\n\n— ${name} (${email})`
-			}),
+			body: JSON.stringify(buildContactEmail(valid)),
 			signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
 		});
 	} catch (err) {
