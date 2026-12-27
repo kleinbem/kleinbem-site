@@ -1,4 +1,6 @@
 // Central place to edit your name, tagline, and short bio.
+export const SITE_ORIGIN = "https://www.kleinbem.dev";
+
 export const site = {
   name: "Martin Kleinberger",
   role: "Principal Systems & AI Infrastructure Engineer",

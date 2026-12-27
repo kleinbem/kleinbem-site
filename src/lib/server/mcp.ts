@@ -1,5 +1,7 @@
 // Pure stateless MCP JSON-RPC 2.0 dispatcher for /api/mcp.
-// Kept free of SvelteKit/Vite runtime imports so node --test runs directly against it.
+// Kept free of SvelteKit/Vite runtime imports so node --test runs directly against it
+// (which also requires the .ts extension below for Node's --experimental-strip-types).
+import { SITE_ORIGIN } from '#lib/data/site.ts';
 
 export const PROTOCOL_VERSION = '2025-06-18';
 export const SERVER_INFO = { name: 'kleinbem-dev', version: '1.0.0' } as const;
@@ -109,8 +111,8 @@ function callTool(
 						title: p.title,
 						description: p.description,
 						pubDate: p.pubDate.toISOString(),
-						url: `https://www.kleinbem.dev/blog/${p.slug}`,
-						markdownUrl: `https://www.kleinbem.dev/blog/${p.slug}.md`
+						url: `${SITE_ORIGIN}/blog/${p.slug}`,
+						markdownUrl: `${SITE_ORIGIN}/blog/${p.slug}.md`
 					}))
 				}
 			};
@@ -124,7 +126,7 @@ function callTool(
 					title: post.title,
 					description: post.description,
 					pubDate: post.pubDate.toISOString(),
-					url: `https://www.kleinbem.dev/blog/${post.slug}`,
+					url: `${SITE_ORIGIN}/blog/${post.slug}`,
 					markdown: post.markdown
 				}
 			};

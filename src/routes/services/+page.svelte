@@ -1,9 +1,7 @@
 <script lang="ts">
 	import Seo from '#lib/components/Seo.svelte';
-	import { site } from '#lib/data/site.js';
+	import { SITE_ORIGIN, site } from '#lib/data/site.js';
 	import { services, faqs } from '#lib/data/services.js';
-
-	const SITE_ORIGIN = 'https://www.kleinbem.dev';
 
 	const serviceSchemas = services.map((service) => ({
 		'@context': 'https://schema.org',

@@ -65,7 +65,9 @@ test('handleMcpRequest handles initialize, tools/list, tools/call, notifications
 		MOCK_PROVIDER
 	);
 	assert.equal(postCall.kind, 'result');
-	assert.equal((postCall.result as { isError: boolean }).isError, false);
+	const postResult = postCall.result as { content: [{ text: string }]; isError: boolean };
+	assert.equal(postResult.isError, false);
+	assert.equal(JSON.parse(postResult.content[0].text).url, 'https://www.kleinbem.dev/blog/demo-post');
 
 	const missingSlug = handleMcpRequest(
 		{

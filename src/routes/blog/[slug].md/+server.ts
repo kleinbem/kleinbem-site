@@ -1,10 +1,9 @@
 import { error } from '@sveltejs/kit';
 import { getPost, getPosts } from '#lib/blog/index.js';
+import { SITE_ORIGIN } from '#lib/data/site.js';
 import type { EntryGenerator, RequestHandler } from './$types';
 
 export const prerender = true;
-
-const SITE_ORIGIN = 'https://www.kleinbem.dev';
 
 export const entries: EntryGenerator = () => {
 	return getPosts().map((p) => ({ slug: p.slug }));
