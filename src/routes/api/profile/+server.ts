@@ -1,5 +1,5 @@
 import type { RequestHandler } from './$types';
-import { site } from '#lib/data/site.js';
+import { SITE_ORIGIN, site } from '#lib/data/site.js';
 import { links } from '#lib/data/links.js';
 
 export const prerender = false;
@@ -19,7 +19,7 @@ export const GET: RequestHandler = async () => {
 			bio: site.bio.replace(/\s+/g, ' ').trim(),
 			email: site.email,
 			location: site.location,
-			url: 'https://www.kleinbem.dev',
+			url: SITE_ORIGIN,
 			links: links.filter((l) => !l.url.includes('your-handle'))
 		},
 		{ headers: CORS_HEADERS }

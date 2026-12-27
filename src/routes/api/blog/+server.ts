@@ -1,9 +1,8 @@
 import type { RequestHandler } from './$types';
 import { getPost, getPosts } from '#lib/blog/index.js';
+import { SITE_ORIGIN } from '#lib/data/site.js';
 
 export const prerender = false;
-
-const SITE_ORIGIN = 'https://www.kleinbem.dev';
 
 const CORS_HEADERS = {
 	'Access-Control-Allow-Origin': '*',

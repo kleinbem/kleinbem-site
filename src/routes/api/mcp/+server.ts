@@ -2,7 +2,7 @@
 // No SDK and stateless: every tool reads static data, so there are no sessions and
 // no SSE stream: one JSON-RPC object per request, a bare 202 for notifications.
 import type { RequestHandler } from './$types';
-import { site } from '#lib/data/site.js';
+import { SITE_ORIGIN, site } from '#lib/data/site.js';
 import { links } from '#lib/data/links.js';
 import { getPost, getPosts } from '#lib/blog/index.js';
 import { services, faqs } from '#lib/data/services.js';
@@ -36,7 +36,7 @@ const provider: McpDataProvider = {
 		bio: site.bio.replace(/\s+/g, ' ').trim(),
 		email: site.email,
 		location: site.location,
-		url: 'https://www.kleinbem.dev'
+		url: SITE_ORIGIN
 	}),
 	getServices: () => ({ services, faqs }),
 	getExperience: () => ({ experience, skills, education, certifications, languages }),

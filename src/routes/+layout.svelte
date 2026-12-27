@@ -35,14 +35,14 @@
 	<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 	<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 	<link rel="alternate" type="application/rss+xml" title={`${site.name} — Blog`} href="/rss.xml" />
-	<meta name="theme-color" content="#ffffff" />
+	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9f9ff" />
+	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0f14" />
 	<meta name="color-scheme" content="light dark" />
 
 	<!--
-		Cloudflare Web Analytics (nix/infra/cloudflare-analytics.tf). Pages doesn't
-		honor auto_install, so the beacon is added here (no-link: Cloudflare has no
-		public tracker for Pages/Web Analytics). The token only names the site and
-		ships in every page's HTML: it is not a secret.
+		Cloudflare Web Analytics. The Worker does not rely on Cloudflare's
+		auto_install injection, so the beacon is added here directly. The token
+		only names the site and ships in every page's HTML: it is not a secret.
 	-->
 	<script
 		defer

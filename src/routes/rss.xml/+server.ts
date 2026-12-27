@@ -1,10 +1,8 @@
 import type { RequestHandler } from './$types';
 import { getPosts } from '#lib/blog/index.js';
-import { site } from '#lib/data/site.js';
+import { SITE_ORIGIN, site } from '#lib/data/site.js';
 
 export const prerender = true;
-
-const SITE_ORIGIN = 'https://www.kleinbem.dev';
 
 function escapeXml(value: string): string {
 	return value

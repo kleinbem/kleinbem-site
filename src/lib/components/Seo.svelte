@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { site } from '#lib/data/site.js';
+	import { SITE_ORIGIN, site } from '#lib/data/site.js';
 	import { links } from '#lib/data/links.js';
 	import { education, languages, skills } from '#lib/data/experience.js';
 
@@ -26,11 +26,10 @@
 		extraJsonLd
 	}: Props = $props();
 
-	// www.kleinbem.dev is the domain Pages actually serves (see
-	// nix/infra/cloudflare-pages.tf); the apex kleinbem.dev 301s to it.
-	// canonical/og:url/sitemap all derive from this — a canonical tag
+	// www.kleinbem.dev is the domain the Cloudflare Worker serves (see
+	// nix/infra/cloudflare-site.tf); the apex kleinbem.dev 301s to it.
+	// canonical/og:url/sitemap all derive from SITE_ORIGIN — a canonical tag
 	// pointing at a redirecting URL is a real Search-Console-flagged issue.
-	const SITE_ORIGIN = 'https://www.kleinbem.dev';
 	const OG_IMAGE = new URL('/og-image.png', SITE_ORIGIN).href;
 	const AVATAR_IMAGE = new URL('/avatar.jpg', SITE_ORIGIN).href;
 

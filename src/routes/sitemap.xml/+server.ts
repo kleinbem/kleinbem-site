@@ -3,10 +3,9 @@
 import type { RequestHandler } from './$types';
 import { getPosts } from '#lib/blog/index.js';
 import { courses } from '#lib/data/courses.js';
+import { SITE_ORIGIN } from '#lib/data/site.js';
 
 export const prerender = true;
-
-const SITE_ORIGIN = 'https://www.kleinbem.dev';
 
 const STATIC_PATHS = [
 	'/',
