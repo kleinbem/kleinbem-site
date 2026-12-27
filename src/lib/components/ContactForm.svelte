@@ -72,7 +72,7 @@
           oninput={(e) => field.handleChange(e.currentTarget.value)}
         />
         {#each field.state.meta.errors as error (error)}
-          <p class="mt-1 text-xs text-red-500">{error}</p>
+          <p role="alert" class="mt-1 text-xs text-status-danger">{error}</p>
         {/each}
       </div>
     {/snippet}
@@ -98,7 +98,7 @@
           oninput={(e) => field.handleChange(e.currentTarget.value)}
         />
         {#each field.state.meta.errors as error (error)}
-          <p class="mt-1 text-xs text-red-500">{error}</p>
+          <p role="alert" class="mt-1 text-xs text-status-danger">{error}</p>
         {/each}
       </div>
     {/snippet}
@@ -123,7 +123,7 @@
           oninput={(e) => field.handleChange(e.currentTarget.value)}
         ></textarea>
         {#each field.state.meta.errors as error (error)}
-          <p class="mt-1 text-xs text-red-500">{error}</p>
+          <p role="alert" class="mt-1 text-xs text-status-danger">{error}</p>
         {/each}
       </div>
     {/snippet}
@@ -146,7 +146,7 @@
   {#if sent}
     <p class="text-xs text-muted">Thanks — your message is on its way.</p>
   {:else if failed}
-    <p class="text-xs text-red-500">
+    <p role="alert" class="text-xs text-status-danger">
       Something went wrong sending that. Feel free to email me directly at {email} instead.
     </p>
   {/if}

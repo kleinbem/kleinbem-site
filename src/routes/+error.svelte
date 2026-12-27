@@ -13,7 +13,7 @@
 />
 
 <section class="mx-auto max-w-3xl px-6 pt-24 pb-16 text-center">
-	<p class="font-mono text-xs uppercase tracking-[0.2em] text-accent">{page.status}</p>
+	<p class="font-mono text-xs uppercase tracking-[0.2em] text-accent-soft-fg">{page.status}</p>
 	<h1 class="mt-4 text-3xl font-semibold tracking-tight text-heading sm:text-4xl">
 		{isNotFound ? 'Page not found' : 'Something went wrong'}
 	</h1>

@@ -1,15 +1,6 @@
-import matter from 'gray-matter';
-import { marked } from 'marked';
+import { parseBlogPost, sortPublishedPosts, type BlogPost } from './parse.js';
 
-export type BlogPost = {
-	slug: string;
-	title: string;
-	description: string;
-	pubDate: Date;
-	draft: boolean;
-	markdown: string;
-	html: string;
-};
+export type { BlogPost };
 
 // eager + ?raw so parsing happens at module-eval time, synchronously — these
 // routes are all prerendered, so this only ever runs at build time.
@@ -19,33 +10,13 @@ const modules = import.meta.glob('./posts/*.md', {
 	import: 'default'
 }) as Record<string, string>;
 
-function parsePost(slug: string, raw: string): BlogPost {
-	const { data, content } = matter(raw);
-	if (typeof data.title !== 'string' || typeof data.description !== 'string' || !data.pubDate) {
-		throw new Error(`blog post "${slug}" is missing required frontmatter (title/description/pubDate)`);
-	}
-	const pubDate = new Date(data.pubDate);
-	if (Number.isNaN(pubDate.valueOf())) {
-		throw new Error(`blog post "${slug}" has an invalid pubDate: ${JSON.stringify(data.pubDate)}`);
-	}
-	return {
-		slug,
-		title: data.title,
-		description: data.description,
-		pubDate,
-		draft: data.draft === true,
-		markdown: content.trim(),
-		html: marked.parse(content, { async: false }) as string
-	};
-}
-
 const posts: BlogPost[] = Object.entries(modules).map(([path, raw]) => {
 	const slug = path.replace('./posts/', '').replace(/\.md$/, '');
-	return parsePost(slug, raw);
+	return parseBlogPost(slug, raw);
 });
 
 export function getPosts(): BlogPost[] {
-	return posts.filter((p) => !p.draft).sort((a, b) => b.pubDate.valueOf() - a.pubDate.valueOf());
+	return sortPublishedPosts(posts);
 }
 
 export function getPost(slug: string): BlogPost | undefined {

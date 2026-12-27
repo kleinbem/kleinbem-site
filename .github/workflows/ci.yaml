@@ -15,7 +15,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: kleinbem/actions/.github/workflows/zizmor.yaml@f5247b1f4cfc750c0379c92b2c60abf1ef8902af # v1.11.0
+    uses: kleinbem/actions/.github/workflows/zizmor.yaml@d24fe938b1d979a618351be4173beb8294d8578d # v1.13.0
 
   build:
     runs-on: ubuntu-latest
@@ -33,6 +33,8 @@ jobs:
           # No cache: PR runs could plant packages the main deploy restores.
           package-manager-cache: false
       - run: npm ci
+      - run: npm run check
+      - run: npm test
       - run: npm run test:scripts
       - run: npm run build
 
@@ -68,7 +70,7 @@ jobs:
           if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             needed=true
           else
-            changed=$(git diff --name-only "$BEFORE" "$SHA" -- src/lib/data src/lib/blog/posts scripts/sync_profiles.py)
+            changed=$(git diff --name-only "$BEFORE" "$SHA" -- src/lib/data src/lib/blog/posts scripts/sync_profiles.py scripts/sync_profiles_lib)
             if [ -n "$changed" ]; then
               needed=true
             fi

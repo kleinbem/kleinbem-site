@@ -54,18 +54,25 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		return errorRedirect('malformed_pkce_cookie');
 	}
 
-	const tokenRes = await fetch(TOKEN_URL, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: new URLSearchParams({
-			grant_type: 'authorization_code',
-			code,
-			redirect_uri: redirectUri(env),
-			client_id: env.AUTHENTIK_CLIENT_ID,
-			client_secret: env.AUTHENTIK_CLIENT_SECRET,
-			code_verifier: verifier
-		})
-	});
+	let tokenRes: Response;
+	try {
+		tokenRes = await fetch(TOKEN_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				grant_type: 'authorization_code',
+				code,
+				redirect_uri: redirectUri(env),
+				client_id: env.AUTHENTIK_CLIENT_ID,
+				client_secret: env.AUTHENTIK_CLIENT_SECRET,
+				code_verifier: verifier
+			}),
+			signal: AbortSignal.timeout(10_000)
+		});
+	} catch (err) {
+		console.error('Authentik token exchange request failed', err);
+		return errorRedirect('token_exchange_failed');
+	}
 	if (!tokenRes.ok) {
 		console.error('Authentik token exchange failed', tokenRes.status, await tokenRes.text());
 		return errorRedirect('token_exchange_failed');
