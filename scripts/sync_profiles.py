@@ -237,7 +237,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_json_report(
                 args.json_report, report.findings, res, applied=args.apply
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             print(f"[report] ERROR: cannot write {args.json_report} ({exc})")
             return 1
 

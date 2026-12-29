@@ -12,7 +12,7 @@ export type SyncPlatform = {
 	readonly id: string;
 	readonly status: FindingStatus;
 	readonly findings: readonly SyncFinding[];
-	// Findings the sync left out to keep the report small, mildest first.
+	// Findings the sync left out to keep the report small, least severe first.
 	readonly omitted: number;
 };
 export type SyncReport = {
@@ -28,7 +28,7 @@ export function syncNotes(platform: SyncPlatform): string[] {
 	const notes = platform.findings
 		.filter((finding) => finding.status !== 'ok' && finding.status !== 'skipped')
 		.map((finding) => finding.message);
-	if (platform.omitted > 0) notes.push(`${platform.omitted} milder lines are only in the run log.`);
+	if (platform.omitted > 0) notes.push(`${platform.omitted} more lines are only in the run log.`);
 	return notes;
 }
 

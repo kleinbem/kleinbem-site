@@ -15,6 +15,8 @@ REPORT_SCHEMA: int = 1
 # src/lib/server/studio/report.ts; a test keeps this one below it).
 MAX_REPORT_BYTES: Final[int] = 256 * 1024
 _FIRST_FINDING_CAP: Final[int] = 512
+# The Studio cuts a message here too; a longer one only costs room.
+_MAX_MESSAGE_CHARS: Final[int] = 2000
 
 # Mildest first, so max() over ranks picks the status a platform reports.
 _SEVERITY: tuple[Status, ...] = tuple(Status)
@@ -89,7 +91,10 @@ def build_report_payload(
                 "status": worst_status([f.status for f in items]).value,
                 "omitted": len(items) - len(listed[platform]),
                 "findings": [
-                    {"status": f.status.value, "message": f.message}
+                    {
+                        "status": f.status.value,
+                        "message": f.message[:_MAX_MESSAGE_CHARS],
+                    }
                     for f in listed[platform]
                 ],
             }

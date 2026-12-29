@@ -79,7 +79,7 @@ export async function overview(db: SqlDatabase): Promise<StudioOverview> {
 		latestSyncReport(db),
 		checklistMarks(db),
 		draftCounts(db),
-		listDrafts(db, { statuses: ['draft', 'approved'] }),
+		listDrafts(db, { statuses: ['draft', 'approved'], oldestFirst: true }),
 		latestCvBuild(db),
 		loadSettings(db),
 		cvSsotHash()
@@ -88,7 +88,7 @@ export async function overview(db: SqlDatabase): Promise<StudioOverview> {
 		sync,
 		checklist: await checklistEntries(marks),
 		draftCounts: counts,
-		queue: queue.toSorted((a, b) => a.id - b.id),
+		queue,
 		cv: { ssotHash, lastBuild, stale: lastBuild?.ssotHash !== ssotHash },
 		settings
 	};
@@ -101,7 +101,7 @@ export type FiledDraft = {
 	readonly issues: readonly LintIssue[];
 };
 
-const CHANGED = 'the draft changed since it was read: read it again';
+export const DRAFT_CHANGED = 'the draft changed since it was read: read it again';
 
 // Filing twice for the same origin and channel returns the first draft, so a
 // routine that runs again does not fill the queue with copies.
@@ -127,33 +127,40 @@ export async function fileDraft(
 	return winner ? filed(winner, false) : fail('the draft could not be filed');
 }
 
-// `basedOn` is the revision the caller read. Without it the edit is based on
-// whatever is stored now; either way it only lands if nothing changed since.
+// `basedOn` is the revision the caller read: the edit lands only if nothing
+// changed since. The origin says what a draft answers and stays as filed.
 export async function editDraft(
 	db: SqlDatabase,
 	actor: Actor,
 	id: number,
 	raw: unknown,
 	now: Date,
-	basedOn?: number
+	basedOn: number
 ): Promise<Result<FiledDraft>> {
 	const current = await getDraft(db, id);
 	if (!current) return fail(`no draft ${id}`);
-	if (basedOn !== undefined && basedOn !== current.revision) return fail(CHANGED);
+	if (basedOn !== current.revision) return fail(DRAFT_CHANGED);
 	if (!canEdit(current.status, actor)) {
 		return fail(`a ${current.status} draft cannot be edited by the ${actor}`);
 	}
-	const content = parseDraftContent(raw);
-	if (!content.ok) return content;
-	const { origin, channel } = content.value;
-	if (origin !== '') {
-		const other = await findDraftByOrigin(db, origin, channel);
-		if (other && other.id !== id) {
-			return fail(`draft ${other.id} already covers ${origin} on ${channel}`);
-		}
+	const parsed = parseDraftContent(raw);
+	if (!parsed.ok) return parsed;
+	if (parsed.value.origin !== '' && parsed.value.origin !== current.origin) {
+		return fail('the origin of a draft cannot be changed');
 	}
-	const draft = await updateDraftContent(db, current, content.value, actor, now);
-	if (!draft) return fail(CHANGED);
+	const content = { ...parsed.value, origin: current.origin };
+	const taken = async () => {
+		const other =
+			content.origin === '' ? null : await findDraftByOrigin(db, content.origin, content.channel);
+		return other && other.id !== id
+			? fail(`draft ${other.id} already covers ${content.origin} on ${content.channel}`)
+			: null;
+	};
+	const before = await taken();
+	if (before) return before;
+	const draft = await updateDraftContent(db, current, content, actor, now);
+	// Nothing written: the channel was taken in between, or the draft changed.
+	if (!draft) return (await taken()) ?? fail(DRAFT_CHANGED);
 	return ok({ draft, created: false, issues: lintDraft(draft, await loadSettings(db)) });
 }
 
@@ -168,11 +175,11 @@ export async function decideDraft(
 ): Promise<Result<Draft>> {
 	const current = await getDraft(db, id);
 	if (!current) return fail(`no draft ${id}`);
-	if (seen.revision !== current.revision) return fail(CHANGED);
+	if (seen.revision !== current.revision) return fail(DRAFT_CHANGED);
 	const status = nextStatus(current, action, actor, lintDraft(current, await loadSettings(db)));
 	if (!status.ok) return status;
 	const postedUrl = action === 'post' ? parsePostedUrl(seen.postedUrl) : ok(null);
 	if (!postedUrl.ok) return postedUrl;
 	const draft = await setDraftStatus(db, current, status.value, postedUrl.value, now);
-	return draft ? ok(draft) : fail(CHANGED);
+	return draft ? ok(draft) : fail(DRAFT_CHANGED);
 }

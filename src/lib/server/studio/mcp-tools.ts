@@ -69,15 +69,18 @@ export const STUDIO_TOOLS: readonly McpTool[] = [
 	{
 		name: 'studio_update_draft',
 		description:
-			'Replace the content of a draft that has not been decided on yet. Pass the revision you read: the edit is refused if the draft changed since.',
+			'Replace the content of a draft that has not been decided on yet. Pass the revision you read: the edit is refused if the draft changed since. The origin stays as filed.',
 		inputSchema: {
 			type: 'object',
 			properties: {
 				id: { type: 'integer' },
 				revision: { type: 'integer', description: 'The draft revision this edit is based on.' },
-				...draftProperties
+				channel: draftProperties.channel,
+				title: draftProperties.title,
+				body: draftProperties.body,
+				sources: draftProperties.sources
 			},
-			required: ['id', 'channel', 'title', 'body'],
+			required: ['id', 'revision', 'channel', 'title', 'body'],
 			additionalProperties: false
 		}
 	},
@@ -166,8 +169,8 @@ export async function callStudioTool(
 		}
 		case 'studio_update_draft': {
 			if (typeof args.id !== 'number') return error('id must be a number');
-			if (args.revision !== undefined && typeof args.revision !== 'number') {
-				return error('revision must be a number');
+			if (typeof args.revision !== 'number') {
+				return error('revision must be the revision of the draft as you read it');
 			}
 			const edited = await editDraft(db, actor, args.id, args, now, args.revision);
 			return edited.ok ? { data: edited.value } : error(edited.error);

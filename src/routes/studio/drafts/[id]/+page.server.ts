@@ -9,7 +9,7 @@ import {
 	type DraftAction
 } from '#lib/server/studio/drafts.js';
 import { ownerStudio } from '#lib/server/studio/locals.js';
-import { decideDraft, editDraft, loadSettings } from '#lib/server/studio/service.js';
+import { decideDraft, DRAFT_CHANGED, editDraft, loadSettings } from '#lib/server/studio/service.js';
 import { getDraft } from '#lib/server/studio/store.js';
 import { draftFromForm, revisionFromForm, typedValues } from '../form.js';
 
@@ -49,7 +49,8 @@ async function decide(event: RequestEvent, action: DraftAction) {
 		revision,
 		postedUrl: form.get('postedUrl')
 	});
-	return decided.ok ? { done: action } : fail(409, { error: decided.error });
+	if (decided.ok) return { done: action };
+	return fail(decided.error === DRAFT_CHANGED ? 409 : 400, { error: decided.error });
 }
 
 export const actions: Actions = {
@@ -66,7 +67,10 @@ export const actions: Actions = {
 			new Date(),
 			revision
 		);
-		if (!edited.ok) return fail(400, { error: edited.error, values: typedValues(form) });
+		if (!edited.ok) {
+			const status = edited.error === DRAFT_CHANGED ? 409 : 400;
+			return fail(status, { error: edited.error, values: typedValues(form) });
+		}
 		return { done: 'save' };
 	},
 	approve: (event) => decide(event, 'approve'),

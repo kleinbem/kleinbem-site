@@ -1,6 +1,7 @@
 // Draft queue rules: which channels exist, what a draft may contain, and who
 // may move it where. Pure, so the UI, the MCP tools and the tests share it.
 import { fail, ok, type Result } from './sql.ts';
+import { looksLikePhoneNumber } from './phone.ts';
 
 export const CHANNELS = {
 	x: { label: 'X', limit: 280, thread: true },
@@ -66,9 +67,6 @@ const SOURCE_HOSTS = new Set(['github.com', 'huggingface.co', 'www.kleinbem.dev'
 const SITE_HOSTS = new Set(['www.kleinbem.dev', 'kleinbem.dev']);
 
 const URL_PATTERN = /https?:\/\/[^\s<>()]+/g;
-// A guard, not a guarantee: international (+353 ...) and national (021 ...)
-// forms. Benchmark figures such as "+28%" or "18/50" do not match.
-const PHONE_PATTERN = /\+\d[\d\s().-]{7,}\d|(?<![\w.])\(?0\d{1,4}\)?[\s-]\d{3,}[\s-]?\d{3,}\b/;
 const GAP_PATTERN = /\[GAP\b[^\]]*\]/g;
 const CHANGING_COUNT_PATTERN =
 	/\b\d[\d,.]*\+?\s*(?:stars?|pull requests|PRs|downloads|followers|commits|contributors)\b/i;
@@ -118,7 +116,12 @@ export function parseDraftContent(raw: unknown): Result<DraftContent> {
 	const title = stringField(input, 'title', MAX_TITLE);
 	if (!title.ok) return title;
 	if (title.value === '') return fail('title is empty');
-	const body = stringField(input, 'body', MAX_BODY);
+	// A browser form sends CRLF; one line break is one character.
+	const body = stringField(
+		{ body: typeof input.body === 'string' ? input.body.replace(/\r\n?/g, '\n') : input.body },
+		'body',
+		MAX_BODY
+	);
 	if (!body.ok) return body;
 	// A thread of nothing but separators has no post in it.
 	if (body.value === '' || splitPosts(input.channel, body.value).length === 0) {
@@ -140,7 +143,7 @@ export function parseDraftContent(raw: unknown): Result<DraftContent> {
 	}
 
 	// Private contact data never reaches the database, in any stored field.
-	if (PHONE_PATTERN.test([title.value, body.value, origin.value, ...sources].join('\n'))) {
+	if (looksLikePhoneNumber([title.value, body.value, origin.value, ...sources])) {
 		return fail('draft looks like it contains a phone number');
 	}
 	return ok({
@@ -161,21 +164,26 @@ export function splitPosts(channel: Channel, body: string): string[] {
 		.filter((post) => post !== '');
 }
 
-// X counts Latin text as 1 per character and most other scripts as 2; an
-// emoji is 2 however many code points it has. Ranges are those of X's
-// published counting rules (twitter-text configuration v3).
+// An estimate of X's count (twitter-text configuration v3); its composer has
+// the last word. Latin text is 1 per character, most other scripts 2, an
+// emoji 2 however many code points it has, a link 23 whatever its length.
 const X_SINGLE_WEIGHT: readonly (readonly [number, number])[] = [
 	[0, 4351],
 	[8192, 8205],
 	[8208, 8223],
 	[8242, 8247]
 ];
+const X_EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
+// X also links a bare domain: always for the generic endings, and for the
+// two-letter ones when a path follows. Common endings, not X's whole list.
+const X_LINK =
+	/https?:\/\/[^\s<>()]+|(?<![\w@./-])(?:[a-z0-9-]+\.)+(?:(?:com|org|net|dev|app|info|xyz|tech|cloud)(?![\w-])(?:\/[^\s<>()]*)?|(?:io|ai|co|me|sh|ie|de|uk|eu)\/[^\s<>()]*)/gi;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 function xWeightedLength(text: string): number {
 	let total = 0;
 	for (const { segment } of graphemes.segment(text.normalize('NFC'))) {
-		if (/\p{Extended_Pictographic}/u.test(segment)) {
+		if (X_EMOJI.test(segment)) {
 			total += 2;
 			continue;
 		}
@@ -187,9 +195,26 @@ function xWeightedLength(text: string): number {
 	return total;
 }
 
+function xLinkLength(link: string): number {
+	// A host without a dot (localhost) is not a link to X: it counts as typed.
+	const host = /^https?:\/\/([^/:?#]+)/i.exec(link)?.[1];
+	return host !== undefined && !host.includes('.') ? xWeightedLength(link) : X_URL_LENGTH;
+}
+
+function xPostLength(post: string): number {
+	let total = 0;
+	let rest = 0;
+	for (const match of post.matchAll(X_LINK)) {
+		// A full stop or comma after a link belongs to the sentence.
+		const link = match[0].replace(/[.,;:!?'"]+$/, '');
+		total += xWeightedLength(post.slice(rest, match.index)) + xLinkLength(link);
+		rest = match.index + link.length;
+	}
+	return total + xWeightedLength(post.slice(rest));
+}
+
 export function postLength(channel: Channel, post: string): number {
-	if (channel !== 'x') return [...post].length;
-	return xWeightedLength(post.replace(URL_PATTERN, 'x'.repeat(X_URL_LENGTH)));
+	return channel === 'x' ? xPostLength(post) : [...post].length;
 }
 
 export function lintDraft(

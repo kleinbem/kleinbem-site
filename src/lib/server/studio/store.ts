@@ -56,10 +56,10 @@ function draftFromRow(row: SqlRow): Draft {
 	};
 }
 
-// Filters in SQL, so the row limit applies to what was asked for.
+// Filters and sorts in SQL, so the row limit applies to what was asked for.
 export async function listDrafts(
 	db: SqlDatabase,
-	filter: { statuses?: readonly DraftStatus[]; channel?: Channel } = {}
+	filter: { statuses?: readonly DraftStatus[]; channel?: Channel; oldestFirst?: boolean } = {}
 ): Promise<Draft[]> {
 	const where: string[] = [];
 	const params: string[] = [];
@@ -73,7 +73,11 @@ export async function listDrafts(
 		params.push(filter.channel);
 	}
 	const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-	const rows = await db.query(`SELECT * FROM drafts ${clause} ORDER BY id DESC LIMIT 200`, params);
+	const order = filter.oldestFirst ? 'ASC' : 'DESC';
+	const rows = await db.query(
+		`SELECT * FROM drafts ${clause} ORDER BY id ${order} LIMIT 200`,
+		params
+	);
 	return rows.map(draftFromRow);
 }
 
@@ -88,7 +92,7 @@ export async function findDraftByOrigin(
 	channel: Channel
 ): Promise<Draft | null> {
 	const rows = await db.query(
-		'SELECT * FROM drafts WHERE origin = ? AND channel = ? ORDER BY id DESC LIMIT 1',
+		"SELECT * FROM drafts WHERE origin = ? AND origin <> '' AND channel = ? LIMIT 1",
 		[origin, channel]
 	);
 	return rows[0] ? draftFromRow(rows[0]) : null;
@@ -124,7 +128,8 @@ export async function insertDraft(
 }
 
 // Every write names the revision it was based on and applies only if that is
-// still the stored one. Null means somebody else wrote first.
+// still the stored one. Null means somebody else wrote first, or (OR IGNORE)
+// another draft took the same origin and channel in between.
 //
 // Changed text is a new text: whatever was decided about the old one is void.
 export async function updateDraftContent(
@@ -135,7 +140,7 @@ export async function updateDraftContent(
 	now: Date
 ): Promise<Draft | null> {
 	const rows = await db.query(
-		`UPDATE drafts SET channel = ?, title = ?, body = ?, sources = ?, origin = ?,
+		`UPDATE OR IGNORE drafts SET channel = ?, title = ?, body = ?, sources = ?, origin = ?,
 		 status = 'draft', decided_at = NULL, updated_at = ?, revision = revision + 1,
 		 agent_written = MAX(agent_written, ?)
 		 WHERE id = ? AND revision = ? RETURNING *`,

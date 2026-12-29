@@ -192,6 +192,25 @@ class SyncProfilesTests(unittest.TestCase):
         )
         self.assertEqual((github["omitted"], len(github["findings"])), (0, 1))
 
+    def test_one_huge_message_does_not_cost_the_other_findings(self) -> None:
+        platform, status = sync_profiles.Platform, sync_profiles.Status
+        findings = [
+            sync_profiles.Finding(platform.GITHUB, status.ERROR, "x" * 300_000),
+            sync_profiles.Finding(platform.GITHUB, status.DRIFT, "bio differs"),
+            sync_profiles.Finding(platform.DEVTO, status.MANUAL, "bio missing"),
+        ]
+        text = sync_profiles.render_report(
+            findings,
+            overall="error",
+            applied=False,
+            generated_at=datetime(2026, 12, 29, 9, 0, tzinfo=UTC),
+            run_url=None,
+        )
+        github, devto = json.loads(text)["platforms"]
+        self.assertEqual((github["omitted"], devto["omitted"]), (0, 0))
+        self.assertEqual(len(github["findings"][0]["message"]), 2000)
+        self.assertEqual(github["findings"][1]["message"], "bio differs")
+
     def test_a_report_shrinks_to_statuses_before_it_gives_up(self) -> None:
         platform, status = sync_profiles.Platform, sync_profiles.Status
         findings = [

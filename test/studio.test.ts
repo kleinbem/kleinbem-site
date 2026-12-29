@@ -33,11 +33,13 @@ import {
 	parseSyncReport,
 	syncNotes
 } from '../src/lib/server/studio/report.ts';
+import { looksLikePhoneNumber } from '../src/lib/server/studio/phone.ts';
 import { ensureSchema, SCHEMA_VERSION } from '../src/lib/server/studio/schema.ts';
 import type { SqlDatabase } from '../src/lib/server/studio/sql.ts';
 import { draftFromForm, revisionFromForm } from '../src/routes/studio/drafts/form.ts';
 import {
 	decideDraft,
+	DRAFT_CHANGED,
 	editDraft,
 	fileDraft,
 	loadSettings,
@@ -79,6 +81,19 @@ async function decide(
 ) {
 	const draft = await getDraft(db, id);
 	return decideDraft(db, actor, id, action, now, { revision: draft?.revision ?? 0, postedUrl });
+}
+
+// Edits on top of whatever revision is stored, unless told which one was read.
+async function edit(
+	db: SqlDatabase,
+	actor: Actor,
+	id: number,
+	raw: unknown,
+	now: Date,
+	basedOn?: number
+) {
+	const draft = await getDraft(db, id);
+	return editDraft(db, actor, id, raw, now, basedOn ?? draft?.revision ?? 0);
 }
 
 function codes(issues: readonly LintIssue[]): string[] {
@@ -340,11 +355,69 @@ test('the agent may edit only undecided drafts; nobody edits a posted one', () =
 	assert.equal(canEdit('posted', 'owner'), false);
 });
 
-test('national phone formats and phone numbers in any stored field are refused', () => {
+test('the phone check knows the common ways a number is written', () => {
+	for (const text of [
+		'Call 021 123 4567 after six.',
+		'Mobile: 087-123-4567',
+		'Office (01) 234 5678.',
+		'0871234567',
+		'07911123456',
+		'tel:0871234567',
+		'087.123.4567',
+		'087 123 45 67',
+		'0171 12 34 567',
+		'089/1234567',
+		'00353 87 1234567',
+		'00 353 87 123 4567',
+		'(555) 123-4567',
+		'555-123-4567',
+		'1-555-123-4567',
+		'+353 (0)87 123 4567',
+		'+353871234567',
+		'+353‑87‑123‑4567',
+		'ring me on +44 20 7946 0958 tomorrow',
+		'https://github.com/kleinbem?tel=+353211234567'
+	]) {
+		assert.ok(looksLikePhoneNumber(['a title', text]), text);
+	}
+});
+
+test('the phone check leaves technical text and links alone', () => {
+	for (const text of [
+		'Strict pass rate 18/50 on 2026-12-29, up from 1/50.',
+		'Decode throughput +28% on a 235B model; 0.5 s to first token.',
+		'Tested on 8 GB, 16 GB and 1024 512 2048 token windows.',
+		'Layer 00 1024 4096 dims.',
+		'ports 08080 443 8443',
+		'Top-1: 075 100 200',
+		'2 000 000 000 parameters',
+		'hidden sizes 256 512 1024',
+		'Throughput +12.5 (2026-12-01 run)',
+		'Merged (+3) 2026-12-03.',
+		'Contributors +12 (2024-2025).',
+		'C++17 (2017-12-01 standard)',
+		'UTC+1 2026-12-29',
+		'v1.2.3+20241215120000',
+		'Bench +5\n2026-12-15 results',
+		'released 08.12.2026 and 01/02/2026',
+		'commit 1234567890123456789012345678901234567890',
+		'model-00001-of-00002.safetensors',
+		'https://huggingface.co/datasets/kleinbem/bench/blob/main/results-0125-123456.json',
+		'https://huggingface.co/datasets/kleinbem/bench/blob/main/logs/01-123456789.log',
+		'https://github.com/org/repo/releases/tag/v1.2.3+20241215.1',
+		'https://github.com/search?q=mesh+3195+2026-12-01',
+		'https://github.com/kleinbem/kleinbem-site/actions/runs/16234567890/job/45678901234'
+	]) {
+		assert.ok(!looksLikePhoneNumber([text]), text);
+	}
+	// One field never completes a number begun in another.
+	assert.ok(!looksLikePhoneNumber(['Bench +353', '87 123 4567 tokens']));
+});
+
+test('a draft with a phone number in any stored field is refused', () => {
 	for (const bad of [
-		{ ...linkedinPost, body: 'Call 021 123 4567 after six.' },
+		{ ...linkedinPost, title: 'Call 087 123 4567' },
 		{ ...linkedinPost, body: 'Mobile: 087-123-4567' },
-		{ ...linkedinPost, body: 'Office (01) 234 5678.' },
 		{ ...linkedinPost, origin: 'contact:+353 21 123 4567' },
 		{ ...linkedinPost, sources: ['https://github.com/kleinbem?tel=+353211234567'] }
 	]) {
@@ -352,14 +425,51 @@ test('national phone formats and phone numbers in any stored field are refused',
 		assert.ok(!result.ok, JSON.stringify(bad).slice(0, 90));
 		assert.match(result.error, /phone number/);
 	}
-	// Figures a real post carries are not phone numbers.
-	for (const body of [
-		'Strict pass rate 18/50 on 2026-12-29, up from 1/50.',
-		'Decode throughput +28% on a 235B model; 0.5 s to first token.',
-		'Tested on 8 GB, 16 GB and 1024 512 2048 token windows.'
-	]) {
-		assert.ok(parseDraftContent({ ...linkedinPost, body }).ok, body);
-	}
+	const withIds = parseDraftContent({
+		...linkedinPost,
+		sources: ['https://huggingface.co/datasets/kleinbem/bench/blob/main/results-0125-123456.json']
+	});
+	assert.ok(withIds.ok);
+});
+
+test('X length follows links, bare domains and emoji as X counts them', () => {
+	// The comma belongs to the sentence, not to the link.
+	assert.equal(postLength('x', 'see https://github.com/a, ok'), 4 + 23 + 4);
+	assert.equal(postLength('x', 'Read https://github.com/kleinbem/x.'), 5 + 23 + 1);
+	// A bare domain is a link too.
+	assert.equal(postLength('x', 'kleinbem.dev'), 23);
+	assert.equal(postLength('x', 'at github.com/kleinbem/x now'), 3 + 23 + 4);
+	assert.equal(postLength('x', 'on kleinbem.github.io/notes'), 3 + 23);
+	// A file name or an address is not.
+	assert.equal(postLength('x', 'see main.rs and flake.nix'), 25);
+	assert.equal(postLength('x', 'mail me@example.com'), 19);
+	// localhost is not linked, so it counts as typed.
+	assert.equal(postLength('x', 'http://localhost:11434/v1/chat/completions'), 42);
+	assert.equal(postLength('x', '🇮🇪'), 2);
+	assert.equal(postLength('x', '1️⃣'), 2);
+});
+
+test('a form body with CRLF line breaks is stored with plain ones', () => {
+	const parsed = parseDraftContent({ ...linkedinPost, channel: 'x', body: 'one\r\ntwo\r\n---\r\nthree' });
+	assert.ok(parsed.ok);
+	assert.equal(parsed.value.body, 'one\ntwo\n---\nthree');
+	assert.deepEqual(splitPosts('x', parsed.value.body), ['one\ntwo', 'three']);
+});
+
+test('text split across chunks in the middle of a character is read whole', async () => {
+	const bytes = new TextEncoder().encode('a€😀b');
+	const chunked = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const byte of bytes) controller.enqueue(new Uint8Array([byte]));
+			controller.close();
+		}
+	});
+	const request = new Request('https://studio.invalid/', {
+		method: 'POST',
+		body: chunked,
+		duplex: 'half'
+	} as RequestInit);
+	assert.equal(await readTextLimited(request, bytes.length), 'a€😀b');
 });
 
 test('X length is weighted: CJK and emoji count double', () => {
@@ -499,7 +609,7 @@ test('an agent draft with an unsourced number cannot be approved until it has a 
 	const { id } = filed.value.draft;
 	assert.ok(!(await decide(db, 'owner', id, 'approve', LATER)).ok);
 
-	const fixed = await editDraft(db, 'agent', id, { ...linkedinPost, origin: '' }, LATER);
+	const fixed = await edit(db, 'agent', id, { ...linkedinPost, origin: '' }, LATER);
 	assert.ok(fixed.ok);
 	assert.deepEqual(codes(fixed.value.issues), []);
 	assert.ok((await decide(db, 'owner', id, 'approve', LATER)).ok);
@@ -512,15 +622,15 @@ test('editing an approved draft voids the approval, and the agent cannot do it',
 	const { id } = filed.value.draft;
 	assert.ok((await decide(db, 'owner', id, 'approve', NOW)).ok);
 
-	const byAgent = await editDraft(db, 'agent', id, { ...linkedinPost, body: 'Sneaky 99.' }, LATER);
+	const byAgent = await edit(db, 'agent', id, { ...linkedinPost, body: 'Sneaky 99.' }, LATER);
 	assert.ok(!byAgent.ok);
 	assert.equal((await getDraft(db, id))?.body, linkedinPost.body);
 
-	const byOwner = await editDraft(db, 'owner', id, { ...linkedinPost, body: 'Reworded 18/50.' }, LATER);
+	const byOwner = await edit(db, 'owner', id, { ...linkedinPost, body: 'Reworded 18/50.' }, LATER);
 	assert.ok(byOwner.ok);
 	assert.equal(byOwner.value.draft.status, 'draft');
 	assert.equal(byOwner.value.draft.decidedAt, null);
-	assert.ok(!(await editDraft(db, 'owner', 999, linkedinPost, LATER)).ok);
+	assert.ok(!(await edit(db, 'owner', 999, linkedinPost, LATER)).ok);
 });
 
 test('two callers filing the same origin and channel at once get one draft', async () => {
@@ -551,7 +661,7 @@ test('an approval lands only on the revision the owner looked at', async () => {
 	const { id, revision } = filed.value.draft;
 
 	// The agent rewrites the text after the owner opened the page.
-	const rewritten = await editDraft(db, 'agent', id, { ...linkedinPost, body: 'Now 19/50.' }, LATER);
+	const rewritten = await edit(db, 'agent', id, { ...linkedinPost, body: 'Now 19/50.' }, LATER);
 	assert.ok(rewritten.ok);
 	assert.equal(rewritten.value.draft.revision, revision + 1);
 
@@ -573,7 +683,7 @@ test('an edit based on an old revision is refused and changes nothing', async ()
 	assert.ok((await decide(db, 'owner', id, 'approve', NOW)).ok);
 
 	// The agent read the draft before it was approved.
-	const late = await editDraft(db, 'agent', id, { ...linkedinPost, body: 'Late 7.' }, LATER, revision);
+	const late = await edit(db, 'agent', id, { ...linkedinPost, body: 'Late 7.' }, LATER, revision);
 	assert.ok(!late.ok);
 	assert.match(late.error, /changed since it was read/);
 	const stored = await getDraft(db, id);
@@ -586,7 +696,7 @@ test('an edit cannot move a draft onto an origin and channel another draft holds
 	const first = await fileDraft(db, 'agent', linkedinPost, NOW);
 	const second = await fileDraft(db, 'agent', { ...linkedinPost, channel: 'discord' }, NOW);
 	assert.ok(first.ok && second.ok);
-	const moved = await editDraft(db, 'agent', second.value.draft.id, linkedinPost, LATER);
+	const moved = await edit(db, 'agent', second.value.draft.id, linkedinPost, LATER);
 	assert.ok(!moved.ok);
 	assert.match(moved.error, /already covers/);
 });
@@ -603,7 +713,7 @@ test('once an agent has written the text, its numbers need a source', async () =
 	const { id } = filed.value.draft;
 	assert.equal(filed.value.draft.agentWritten, false);
 
-	const byAgent = await editDraft(
+	const byAgent = await edit(
 		db,
 		'agent',
 		id,
@@ -617,7 +727,7 @@ test('once an agent has written the text, its numbers need a source', async () =
 	assert.ok(!(await decide(db, 'owner', id, 'approve', LATER)).ok);
 
 	// A later owner edit does not wash that out.
-	const byOwner = await editDraft(
+	const byOwner = await edit(
 		db,
 		'owner',
 		id,
@@ -646,7 +756,103 @@ test('the open list still shows an old draft behind 200 newer posted ones', asyn
 		[open.value.draft.id]
 	);
 	assert.equal((await listDrafts(db, { statuses: ['posted'] })).length, 200);
+	// Oldest first keeps the oldest when there are more than the limit.
+	const oldest = await listDrafts(db, { statuses: ['posted'], oldestFirst: true });
+	assert.equal(oldest[0]?.title, 'posted 0');
 	assert.deepEqual(await listDrafts(db, { statuses: [] }), []);
+});
+
+// Runs `first` right before the first statement that matches, the way a
+// second caller would get in between a read and the write that follows it.
+function interleave(db: SqlDatabase, statement: RegExp, first: () => Promise<unknown>): SqlDatabase {
+	let pending = true;
+	const before = async (sql: string) => {
+		if (pending && statement.test(sql)) {
+			pending = false;
+			await first();
+		}
+	};
+	return {
+		query: async (sql, params) => {
+			await before(sql);
+			return db.query(sql, params);
+		},
+		run: async (sql, params) => {
+			await before(sql);
+			return db.run(sql, params);
+		}
+	};
+}
+
+test('an approval that loses the race to an agent edit is not applied', async () => {
+	const db = await memoryDatabase();
+	const filed = await fileDraft(db, 'agent', linkedinPost, NOW);
+	assert.ok(filed.ok);
+	const { id, revision } = filed.value.draft;
+
+	// The agent's edit lands after the approval was checked, before it is written.
+	const racing = interleave(db, /^UPDATE drafts SET status/, () =>
+		edit(db, 'agent', id, { ...linkedinPost, body: 'Now 19/50.' }, LATER)
+	);
+	const approved = await decideDraft(racing, 'owner', id, 'approve', LATER, { revision });
+	assert.ok(!approved.ok);
+	assert.equal(approved.error, DRAFT_CHANGED);
+	const stored = await getDraft(db, id);
+	assert.equal(stored?.status, 'draft');
+	assert.equal(stored?.body, 'Now 19/50.');
+});
+
+test('an agent edit that loses the race to an approval is not applied', async () => {
+	const db = await memoryDatabase();
+	const filed = await fileDraft(db, 'agent', linkedinPost, NOW);
+	assert.ok(filed.ok);
+	const { id, revision } = filed.value.draft;
+
+	const racing = interleave(db, /^UPDATE OR IGNORE drafts/, () =>
+		decide(db, 'owner', id, 'approve', LATER)
+	);
+	const edited = await editDraft(racing, 'agent', id, { ...linkedinPost, body: 'Now 19/50.' }, LATER, revision);
+	assert.ok(!edited.ok);
+	assert.equal(edited.error, DRAFT_CHANGED);
+	const stored = await getDraft(db, id);
+	assert.equal(stored?.status, 'approved');
+	assert.equal(stored?.body, linkedinPost.body);
+});
+
+test('an edit that loses the race for a channel is refused, not an error page', async () => {
+	const db = await memoryDatabase();
+	const onDiscord = await fileDraft(db, 'agent', { ...linkedinPost, channel: 'discord' }, NOW);
+	assert.ok(onDiscord.ok);
+	const { id, revision } = onDiscord.value.draft;
+
+	// Somebody files the LinkedIn draft for the same origin in between.
+	const racing = interleave(db, /^UPDATE OR IGNORE drafts/, () =>
+		fileDraft(db, 'agent', linkedinPost, LATER)
+	);
+	const moved = await editDraft(racing, 'owner', id, linkedinPost, LATER, revision);
+	assert.ok(!moved.ok);
+	assert.match(moved.error, /already covers blog:mesh-distill-plugin-orin-nano on linkedin/);
+	assert.equal((await getDraft(db, id))?.channel, 'discord');
+});
+
+test('an edit keeps the origin the draft was filed with', async () => {
+	const db = await memoryDatabase();
+	const filed = await fileDraft(db, 'agent', linkedinPost, NOW);
+	assert.ok(filed.ok);
+	const { id } = filed.value.draft;
+
+	const { origin: _origin, ...withoutOrigin } = linkedinPost;
+	const edited = await edit(db, 'agent', id, { ...withoutOrigin, body: 'Now 19/50.' }, LATER);
+	assert.ok(edited.ok);
+	assert.equal(edited.value.draft.origin, linkedinPost.origin);
+	// So filing for that origin again still finds it.
+	const again = await fileDraft(db, 'agent', linkedinPost, LATER);
+	assert.ok(again.ok);
+	assert.deepEqual([again.value.created, again.value.draft.id], [false, id]);
+
+	const moved = await edit(db, 'agent', id, { ...linkedinPost, origin: 'blog:other' }, LATER);
+	assert.ok(!moved.ok);
+	assert.match(moved.error, /origin of a draft cannot be changed/);
 });
 
 test('a checklist entry is todo, then done, then stale when the copy changes', async () => {
@@ -756,7 +962,7 @@ test('the notes list what needs a look, and say when lines were left out', () =>
 	assert.deepEqual(syncNotes({ id: 'github', status: 'drift', findings, omitted: 0 }), ['bio differs']);
 	assert.deepEqual(syncNotes({ id: 'github', status: 'drift', findings, omitted: 12 }), [
 		'bio differs',
-		'12 milder lines are only in the run log.'
+		'12 more lines are only in the run log.'
 	]);
 });
 
@@ -858,4 +1064,38 @@ test('an agent files a draft over MCP, reads it back and reports a CV build', as
 	assert.equal(built.isError, undefined);
 	const after = await callStudioTool('studio_status', {}, context);
 	assert.equal((after.data as { cv: { stale: boolean } }).cv.stale, false);
+});
+
+test('an agent edit over MCP must name the revision it read', async () => {
+	const db = await memoryDatabase();
+	const context = { db, actor: 'agent', now: NOW } as const;
+	const filed = await callStudioTool('studio_file_draft', linkedinPost, context);
+	const { draft } = filed.data as { draft: { id: number; revision: number } };
+	const { origin: _origin, ...content } = linkedinPost;
+	const update = STUDIO_TOOLS.find((tool) => tool.name === 'studio_update_draft');
+	assert.ok((update?.inputSchema.required as string[]).includes('revision'));
+
+	const blind = await callStudioTool('studio_update_draft', { id: draft.id, ...content }, context);
+	assert.equal(blind.isError, true);
+
+	// The owner corrects the text; the agent still holds the old revision.
+	const corrected = await edit(db, 'owner', draft.id, { ...linkedinPost, body: 'Owner: 18/50.' }, LATER);
+	assert.ok(corrected.ok);
+	const stale = await callStudioTool(
+		'studio_update_draft',
+		{ id: draft.id, revision: draft.revision, ...content },
+		context
+	);
+	assert.equal(stale.isError, true);
+	assert.equal((await getDraft(db, draft.id))?.body, 'Owner: 18/50.');
+
+	const fresh = await callStudioTool(
+		'studio_update_draft',
+		{ id: draft.id, revision: corrected.value.draft.revision, ...content, body: 'Agent: 19/50.' },
+		context
+	);
+	assert.equal(fresh.isError, undefined);
+	const stored = await getDraft(db, draft.id);
+	assert.equal(stored?.body, 'Agent: 19/50.');
+	assert.equal(stored?.origin, linkedinPost.origin);
 });
