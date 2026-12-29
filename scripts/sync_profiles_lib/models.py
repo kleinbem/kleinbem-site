@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal
 
 SITE_URL: Final[str] = "https://www.kleinbem.dev"
 BLOG_LAYERSTREAM: Final[str] = f"{SITE_URL}/blog/layerstream-orin-nano-benchmarks"
@@ -73,6 +73,10 @@ class Status(StrEnum):
     MANUAL = "manual"
     DRIFT = "drift"
     ERROR = "error"
+
+
+# The verdict of a whole pass; the exit code follows it.
+type Overall = Literal["clean", "drift", "error"]
 
 
 @dataclass(frozen=True, slots=True)

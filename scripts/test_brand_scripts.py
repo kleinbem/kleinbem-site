@@ -175,6 +175,44 @@ class SyncProfilesTests(unittest.TestCase):
                 run_url=None,
             )
 
+    def test_public_profile_findings_cover_ok_manual_and_malformed(self) -> None:
+        status = sync_profiles.Status
+        ok_devto = {"summary": "Bio", "website_url": "https://www.kleinbem.dev"}
+        self.assertIs(sync_profiles.devto_profile_finding(ok_devto)[0], status.OK)
+        self.assertIs(
+            sync_profiles.devto_profile_finding({"summary": "", "website_url": None})[
+                0
+            ],
+            status.MANUAL,
+        )
+        self.assertIs(
+            sync_profiles.devto_profile_finding(
+                {"summary": "Bio", "website_url": "https://example.org"}
+            )[0],
+            status.MANUAL,
+        )
+        # A response of another shape is an error, not a silently missing platform.
+        self.assertIs(sync_profiles.devto_profile_finding([])[0], status.ERROR)
+
+        visible = {"user": {"profile_hidden": False}}
+        hidden = {"user": {"profile_hidden": True}}
+        self.assertIs(sync_profiles.discourse_profile_finding(visible)[0], status.OK)
+        self.assertIs(sync_profiles.discourse_profile_finding(hidden)[0], status.MANUAL)
+        self.assertIs(
+            sync_profiles.discourse_profile_finding({"user": None})[0], status.ERROR
+        )
+        self.assertIs(sync_profiles.discourse_profile_finding("nope")[0], status.ERROR)
+
+    def test_json_report_creates_missing_parent_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "out" / "nested" / "report.json"
+            sync_profiles.write_json_report(
+                target, (), sync_profiles.SyncResult(drift=1), applied=False
+            )
+            payload = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(payload["overall"], "drift")
+        self.assertEqual(payload["platforms"], [])
+
     def test_actions_run_url_needs_all_three_variables(self) -> None:
         env = {
             "GITHUB_SERVER_URL": "https://github.com",

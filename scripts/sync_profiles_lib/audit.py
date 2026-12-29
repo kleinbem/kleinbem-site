@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import http.client
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from .http import _fetch_https_text, _fetch_json
 from .models import (
@@ -58,49 +58,55 @@ def check_profile_readmes(
     return SyncResult(errors=errors, drift=drift)
 
 
+def devto_profile_finding(payload: object) -> tuple[Status, str]:
+    """Classify DEV.to's public user JSON: bio and website set, or not."""
+    if not isinstance(payload, dict):
+        return Status.ERROR, "unexpected public profile payload"
+    summary = payload.get("summary")
+    website = payload.get("website_url")
+    if summary and website and "kleinbem.dev" in str(website):
+        return Status.OK, "bio and website_url populated"
+    return Status.MANUAL, f"profile bio set: {bool(summary)}, website_url={website!r}"
+
+
+def discourse_profile_finding(payload: object) -> tuple[Status, str]:
+    """Classify NixOS Discourse's public user JSON: profile visible, or hidden."""
+    user = payload.get("user") if isinstance(payload, dict) else None
+    if not isinstance(user, dict):
+        return Status.ERROR, "unexpected public profile payload"
+    if user.get("profile_hidden") is True:
+        return (
+            Status.MANUAL,
+            "profile_hidden=True (uncheck in Preferences -> Interface)",
+        )
+    return Status.OK, "public profile visible"
+
+
 def check_public_web_profiles(*, report: Report) -> SyncResult:
     """Read-only status check for public JSON profiles without local write tokens."""
+    checks: tuple[tuple[Platform, str, Callable[[object], tuple[Status, str]]], ...] = (
+        (
+            Platform.DEVTO,
+            "https://dev.to/api/users/by_username?url=kleinbem",
+            devto_profile_finding,
+        ),
+        (
+            Platform.NIXOS_DISCOURSE,
+            "https://discourse.nixos.org/u/kleinbem.json",
+            discourse_profile_finding,
+        ),
+    )
     errors = 0
     drift = 0
-    try:
-        devto = _fetch_json("https://dev.to/api/users/by_username?url=kleinbem")
-        if isinstance(devto, dict):
-            summary = devto.get("summary")
-            website = devto.get("website_url")
-            if summary and website and "kleinbem.dev" in str(website):
-                report.add(Platform.DEVTO, Status.OK, "bio and website_url populated")
-            else:
-                drift += 1
-                report.add(
-                    Platform.DEVTO,
-                    Status.MANUAL,
-                    f"profile bio set: {bool(summary)}, website_url={website!r}",
-                )
-    except (http.client.HTTPException, OSError, ValueError) as exc:
-        report.add(Platform.DEVTO, Status.ERROR, f"cannot read public profile ({exc})")
-        errors += 1
-
-    try:
-        disc = _fetch_json("https://discourse.nixos.org/u/kleinbem.json")
-        if isinstance(disc, dict) and isinstance(disc.get("user"), dict):
-            user = disc["user"]
-            if user.get("profile_hidden") is True:
-                drift += 1
-                report.add(
-                    Platform.NIXOS_DISCOURSE,
-                    Status.MANUAL,
-                    "profile_hidden=True (uncheck in Preferences -> Interface)",
-                )
-            else:
-                report.add(
-                    Platform.NIXOS_DISCOURSE, Status.OK, "public profile visible"
-                )
-    except (http.client.HTTPException, OSError, ValueError) as exc:
-        report.add(
-            Platform.NIXOS_DISCOURSE,
-            Status.ERROR,
-            f"cannot read public profile ({exc})",
-        )
-        errors += 1
+    for platform, url, classify in checks:
+        try:
+            status, message = classify(_fetch_json(url))
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            status, message = Status.ERROR, f"cannot read public profile ({exc})"
+        report.add(platform, status, message)
+        if status is Status.ERROR:
+            errors += 1
+        elif status is Status.MANUAL:
+            drift += 1
 
     return SyncResult(errors=errors, drift=drift)

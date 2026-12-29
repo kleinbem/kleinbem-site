@@ -30,6 +30,8 @@ from sync_profiles_lib.audit import (
     _readme_links_post,
     check_profile_readmes,
     check_public_web_profiles,
+    devto_profile_finding,
+    discourse_profile_finding,
 )
 from sync_profiles_lib.devto import _canonical_url_is_live, sync_devto_articles
 from sync_profiles_lib.github_sync import _gh_api, sync_github
@@ -62,6 +64,7 @@ from sync_profiles_lib.models import (
     Finding,
     HfRepoSpec,
     HttpStatusError,
+    Overall,
     Platform,
     SsotProfile,
     Status,
@@ -91,6 +94,7 @@ __all__ = [
     "Finding",
     "HfRepoSpec",
     "HttpStatusError",
+    "Overall",
     "Platform",
     "Report",
     "SsotProfile",
@@ -116,6 +120,8 @@ __all__ = [
     "build_report_payload",
     "check_profile_readmes",
     "check_public_web_profiles",
+    "devto_profile_finding",
+    "discourse_profile_finding",
     "inject_hf_backlink",
     "list_public_hf_repos",
     "load_published_posts",
@@ -127,6 +133,7 @@ __all__ = [
     "sync_github",
     "sync_huggingface_cards",
     "worst_status",
+    "write_json_report",
 ]
 
 
@@ -172,6 +179,28 @@ def actions_run_url(env: Mapping[str, str]) -> str | None:
     return f"{server}/{repository}/actions/runs/{run_id}"
 
 
+def write_json_report(
+    path: Path,
+    findings: Sequence[Finding],
+    result: SyncResult,
+    *,
+    applied: bool,
+) -> None:
+    """Write the per-platform report to `path`, creating its directory."""
+    overall: Overall = (
+        "error" if result.errors else "drift" if result.drift else "clean"
+    )
+    payload = build_report_payload(
+        findings,
+        overall=overall,
+        applied=applied,
+        generated_at=datetime.now(UTC),
+        run_url=actions_run_url(os.environ),
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point. Returns 0 (clean), 1 (error), or 2 (drift with --fail-on-drift)."""
     args = parse_args(argv)
@@ -197,16 +226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     res = res.combine(check_public_web_profiles(report=report))
 
     if args.json_report is not None:
-        payload = build_report_payload(
-            report.findings,
-            overall="error" if res.errors else "drift" if res.drift else "clean",
-            applied=args.apply,
-            generated_at=datetime.now(UTC),
-            run_url=actions_run_url(os.environ),
-        )
-        args.json_report.write_text(
-            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
-        )
+        write_json_report(args.json_report, report.findings, res, applied=args.apply)
 
     if res.errors:
         return 1

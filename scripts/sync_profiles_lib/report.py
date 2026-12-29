@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from .models import Finding, Platform, Status
+from .models import Finding, Overall, Platform, Status
 
 REPORT_SCHEMA: int = 1
 
@@ -37,7 +37,7 @@ def worst_status(statuses: Sequence[Status]) -> Status:
 def build_report_payload(
     findings: Sequence[Finding],
     *,
-    overall: str,
+    overall: Overall,
     applied: bool,
     generated_at: datetime,
     run_url: str | None,
@@ -45,7 +45,7 @@ def build_report_payload(
     """Group findings by platform, in first-seen order, for the Studio dashboard.
 
     `generated_at` must be timezone-aware. `overall` is the pass verdict the
-    exit code is derived from ("clean", "drift" or "error").
+    exit code is derived from.
     """
     if generated_at.tzinfo is None:
         raise ValueError("generated_at must be timezone-aware")
