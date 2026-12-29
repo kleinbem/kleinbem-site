@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from enum import StrEnum
+from typing import Final, Literal
 
 SITE_URL: Final[str] = "https://www.kleinbem.dev"
 BLOG_LAYERSTREAM: Final[str] = f"{SITE_URL}/blog/layerstream-orin-nano-benchmarks"
 BLOG_DISTILL: Final[str] = f"{SITE_URL}/blog/mesh-distill-plugin-orin-nano"
 GITHUB_HOST: Final[str] = "github.com"
-GITHUB_COMPANY: Final[str] = "@kleinbem-dev"
-GITHUB_BIO: Final[str] = (
-    "Systems & AI infrastructure engineer: open-weight LLM inference & "
-    "post-training on constrained/idle GPUs, Linux platforms. "
-    "Mesh-LLM & Nixpkgs maintainer."
-)
 
 PROFILE_READMES: Final[tuple[tuple[str, str], ...]] = (
     (
@@ -55,9 +50,47 @@ HF_DEFAULT_BACKLINK: Final[str] = (
 DEFAULT_DEVTO_TAGS: Final[tuple[str, ...]] = ("ai", "llm", "rust", "linux")
 
 
+class Platform(StrEnum):
+    """An external place the pass checks.
+
+    The value is the log tag and report id. Except for README it is the
+    platform's id in src/lib/data/brand.ts.
+    """
+
+    GITHUB = "github"
+    HUGGING_FACE = "huggingface"
+    README = "readme"
+    DEVTO = "devto"
+    NIXOS_DISCOURSE = "nixos-discourse"
+
+
+class Status(StrEnum):
+    """Outcome of one check, mildest first: a platform reports its worst one."""
+
+    SKIPPED = "skipped"
+    OK = "ok"
+    UPDATED = "updated"
+    MANUAL = "manual"
+    DRIFT = "drift"
+    ERROR = "error"
+
+
+# The verdict of a whole pass; the exit code follows it.
+type Overall = Literal["clean", "drift", "error"]
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """One line of the pass: what was found where."""
+
+    platform: Platform
+    status: Status
+    message: str
+
+
 @dataclass(frozen=True, slots=True)
 class SsotProfile:
-    """Canonical profile metadata loaded from src/lib/data/{site,links}.ts."""
+    """Canonical profile metadata loaded from src/lib/data/{site,links,brand}.ts."""
 
     name: str
     github_login: str

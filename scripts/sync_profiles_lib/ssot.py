@@ -10,8 +10,6 @@ from pathlib import Path
 
 from .models import (
     DEFAULT_DEVTO_TAGS,
-    GITHUB_BIO,
-    GITHUB_COMPANY,
     SITE_URL,
     BlogPostMeta,
     SsotProfile,
@@ -23,10 +21,14 @@ def load_ssot(repo_root: Path) -> SsotProfile:
     data_dir = (repo_root / "src" / "lib" / "data").resolve()
     site_uri_js = json.dumps((data_dir / "site.ts").as_uri())
     links_uri_js = json.dumps((data_dir / "links.ts").as_uri())
+    brand_uri_js = json.dumps((data_dir / "brand.ts").as_uri())
     node_code = (
         f"import {{ site }} from {site_uri_js};"
         f"import {{ links }} from {links_uri_js};"
-        "console.log(JSON.stringify({ site, links }));"
+        f"import {{ brandField }} from {brand_uri_js};"
+        "const github = { bio: brandField('github', 'bio'),"
+        " company: brandField('github', 'company') };"
+        "console.log(JSON.stringify({ site, links, github }));"
     )
     proc = subprocess.run(
         ["node", "--experimental-strip-types", "--input-type=module", "-e", node_code],
@@ -40,8 +42,17 @@ def load_ssot(repo_root: Path) -> SsotProfile:
 
     site_raw = parsed.get("site")
     links_raw = parsed.get("links")
-    if not isinstance(site_raw, dict) or not isinstance(links_raw, list):
-        raise TypeError("Malformed site or links export in SSOT")
+    github_raw = parsed.get("github")
+    if (
+        not isinstance(site_raw, dict)
+        or not isinstance(links_raw, list)
+        or not isinstance(github_raw, dict)
+    ):
+        raise TypeError("Malformed site, links or brand export in SSOT")
+    github_bio = github_raw.get("bio")
+    github_company = github_raw.get("company")
+    if not isinstance(github_bio, str) or not isinstance(github_company, str):
+        raise TypeError("Malformed GitHub copy in brand.ts")
 
     name = str(site_raw.get("name", "Martin Kleinberger"))
     link_by_label: dict[str, str] = {}
@@ -74,8 +85,8 @@ def load_ssot(repo_root: Path) -> SsotProfile:
         github_login=github_login,
         site_url=SITE_URL,
         twitter_username=twitter_username,
-        github_company=GITHUB_COMPANY,
-        github_bio=GITHUB_BIO,
+        github_company=github_company,
+        github_bio=github_bio,
         desired_github_socials=tuple(desired_socials),
     )
 
