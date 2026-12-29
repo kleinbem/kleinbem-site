@@ -12,6 +12,7 @@ import unittest
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
@@ -212,6 +213,28 @@ class SyncProfilesTests(unittest.TestCase):
             payload = json.loads(target.read_text(encoding="utf-8"))
         self.assertEqual(payload["overall"], "drift")
         self.assertEqual(payload["platforms"], [])
+
+    def test_json_report_that_cannot_be_written_is_a_reported_error(self) -> None:
+        clean = sync_profiles.SyncResult()
+        network_steps = (
+            "sync_github",
+            "sync_huggingface_cards",
+            "check_profile_readmes",
+            "check_public_web_profiles",
+        )
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory() as tmp:
+            for name in network_steps:
+                stack.enter_context(
+                    mock.patch.object(sync_profiles, name, return_value=clean)
+                )
+            stack.enter_context(contextlib.redirect_stdout(out))
+            # A file where a directory is needed: the write must fail.
+            blocker = Path(tmp) / "file"
+            blocker.write_text("", encoding="utf-8")
+            code = sync_profiles.main(["--json-report", str(blocker / "report.json")])
+        self.assertEqual(code, 1)
+        self.assertIn("[report] ERROR: cannot write", out.getvalue())
 
     def test_actions_run_url_needs_all_three_variables(self) -> None:
         env = {

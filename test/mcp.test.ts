@@ -43,19 +43,19 @@ test('isJsonRpcRequest rejects arrays, primitives, missing fields, and array par
 	assert.equal(isJsonRpcRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }), true);
 });
 
-test('handleMcpRequest handles initialize, tools/list, tools/call, notifications, and errors', () => {
-	const init = handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }, MOCK_PROVIDER);
+test('handleMcpRequest handles initialize, tools/list, tools/call, notifications, and errors', async () => {
+	const init = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }, MOCK_PROVIDER);
 	assert.equal(init.kind, 'result');
 	assert.equal((init.result as { protocolVersion: string }).protocolVersion, PROTOCOL_VERSION);
 
-	const notif = handleMcpRequest({ jsonrpc: '2.0', method: 'ping' }, MOCK_PROVIDER);
+	const notif = await handleMcpRequest({ jsonrpc: '2.0', method: 'ping' }, MOCK_PROVIDER);
 	assert.equal(notif.kind, 'notification');
 
-	const list = handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, MOCK_PROVIDER);
+	const list = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, MOCK_PROVIDER);
 	assert.equal(list.kind, 'result');
 	assert.equal((list.result as { tools: typeof MCP_TOOLS }).tools.length, MCP_TOOLS.length);
 
-	const postCall = handleMcpRequest(
+	const postCall = await handleMcpRequest(
 		{
 			jsonrpc: '2.0',
 			id: 3,
@@ -69,7 +69,7 @@ test('handleMcpRequest handles initialize, tools/list, tools/call, notifications
 	assert.equal(postResult.isError, false);
 	assert.equal(JSON.parse(postResult.content[0].text).url, 'https://www.kleinbem.dev/blog/demo-post');
 
-	const missingSlug = handleMcpRequest(
+	const missingSlug = await handleMcpRequest(
 		{
 			jsonrpc: '2.0',
 			id: 4,
@@ -81,14 +81,14 @@ test('handleMcpRequest handles initialize, tools/list, tools/call, notifications
 	assert.equal(missingSlug.kind, 'result');
 	assert.equal((missingSlug.result as { isError: boolean }).isError, true);
 
-	const badTool = handleMcpRequest(
+	const badTool = await handleMcpRequest(
 		{ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'does_not_exist' } },
 		MOCK_PROVIDER
 	);
 	assert.equal(badTool.kind, 'error');
 	assert.equal(badTool.code, -32602);
 
-	const badMethod = handleMcpRequest({ jsonrpc: '2.0', id: 6, method: 'unknown/op' }, MOCK_PROVIDER);
+	const badMethod = await handleMcpRequest({ jsonrpc: '2.0', id: 6, method: 'unknown/op' }, MOCK_PROVIDER);
 	assert.equal(badMethod.kind, 'error');
 	assert.equal(badMethod.code, -32601);
 });

@@ -11,3 +11,9 @@ AUTH_SITE_ORIGIN=http://localhost:5173
 
 RESEND_API_KEY=
 TURNSTILE_SECRET_KEY=
+
+# Brand Studio (/studio, /api/studio/). Any value works locally; agents send it
+# as "Authorization: Bearer <value>". The local D1 database appears when the
+# build and preview run with STUDIO_D1_DATABASE_ID set to any UUID and
+# STUDIO_AGENT_TOKEN_SET=true (see cloudflare.config.ts).
+STUDIO_AGENT_TOKEN=

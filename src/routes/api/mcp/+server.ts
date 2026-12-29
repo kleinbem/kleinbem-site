@@ -14,9 +14,11 @@ import {
 	skills
 } from '#lib/data/experience.js';
 import {
+	MCP_PARSE_ERROR,
 	MCP_TOOLS,
 	SERVER_INFO,
 	handleMcpRequest,
+	mcpResponse,
 	type McpDataProvider
 } from '#lib/server/mcp.js';
 
@@ -64,24 +66,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		msg = await request.json();
 	} catch {
-		return Response.json(
-			{ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
-			{ status: 400, headers: CORS_HEADERS }
-		);
+		return Response.json(MCP_PARSE_ERROR, { status: 400, headers: CORS_HEADERS });
 	}
-
-	const outcome = handleMcpRequest(msg, provider);
-	if (outcome.kind === 'notification') {
-		return new Response(null, { status: 202, headers: CORS_HEADERS });
-	}
-	if (outcome.kind === 'error') {
-		return Response.json(
-			{ jsonrpc: '2.0', id: outcome.id, error: { code: outcome.code, message: outcome.message } },
-			{ status: outcome.status, headers: CORS_HEADERS }
-		);
-	}
-	return Response.json(
-		{ jsonrpc: '2.0', id: outcome.id, result: outcome.result },
-		{ headers: CORS_HEADERS }
-	);
+	return mcpResponse(await handleMcpRequest(msg, provider), CORS_HEADERS);
 };

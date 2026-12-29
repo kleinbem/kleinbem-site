@@ -4,7 +4,11 @@
 declare global {
 	namespace App {
 		// interface Error {}
-		// interface Locals {}
+		interface Locals {
+			// Set by hooks.server.ts on /studio and /api/studio/ only, after the
+			// access check passed.
+			studio?: import('#lib/server/studio/locals.js').StudioContext;
+		}
 		// interface PageData {}
 		// interface PageState {}
 	}
@@ -26,6 +30,10 @@ declare global {
 			// Cloudflare dashboard, not Terraform-managed (pre-existing gap).
 			RESEND_API_KEY: string;
 			TURNSTILE_SECRET_KEY?: string;
+			// Brand Studio (src/lib/server/studio/). Both come from nix/infra
+			// (cloudflare-studio.tf) and are absent until that is applied.
+			STUDIO_DB?: D1Database;
+			STUDIO_AGENT_TOKEN?: string;
 		}
 	}
 }

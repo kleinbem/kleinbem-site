@@ -20,7 +20,14 @@ export const GET: RequestHandler = async ({ cookies }) => {
 			algorithms: ['HS256']
 		});
 		return Response.json(
-			{ user: { name: payload.name ?? null, email: payload.email ?? null } },
+			{
+				user: {
+					name: payload.name ?? null,
+					email: payload.email ?? null,
+					// Only decides whether the menu shows the Studio link.
+					studio: payload.staff === true
+				}
+			},
 			{ headers: NO_STORE }
 		);
 	} catch {

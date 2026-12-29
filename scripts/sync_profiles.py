@@ -226,7 +226,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     res = res.combine(check_public_web_profiles(report=report))
 
     if args.json_report is not None:
-        write_json_report(args.json_report, report.findings, res, applied=args.apply)
+        try:
+            write_json_report(
+                args.json_report, report.findings, res, applied=args.apply
+            )
+        except OSError as exc:
+            print(f"[report] ERROR: cannot write {args.json_report} ({exc})")
+            return 1
 
     if res.errors:
         return 1
