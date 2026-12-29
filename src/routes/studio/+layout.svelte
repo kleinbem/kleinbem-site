@@ -7,8 +7,9 @@
 
 	const tabs = [
 		{ href: '/studio', label: 'Overview' },
+		{ href: '/studio/spaces', label: 'Spaces' },
 		{ href: '/studio/drafts', label: 'Drafts' },
-		{ href: '/studio/checklist', label: 'Profiles' }
+		{ href: '/studio/checklist', label: 'Copy to paste' }
 	];
 
 	const path = $derived(page.url.pathname.replace(/\/$/, ''));
@@ -18,6 +19,8 @@
 <svelte:head>
 	<title>Brand Studio</title>
 	<meta name="robots" content="noindex, nofollow" />
+	<!-- Lets the Studio be installed as its own app window. -->
+	<link rel="manifest" href="/studio.webmanifest" />
 </svelte:head>
 
 <section class="mx-auto max-w-5xl px-6 pt-10 pb-12">

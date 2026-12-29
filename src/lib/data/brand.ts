@@ -1,6 +1,7 @@
 // Profile copy per external platform. Read by scripts/sync_profiles.py (GitHub
 // bio and company) and meant to be pasted by hand everywhere else. Keep it
 // evergreen: no counts that change from week to week.
+import { links } from "./links.ts";
 import { SITE_ORIGIN, site } from "./site.ts";
 
 export type BrandField = {
@@ -14,6 +15,8 @@ export type BrandField = {
 export type BrandPlatform = {
   readonly id: string;
   readonly name: string;
+  // Where others see the profile, when it has a public page.
+  readonly profileUrl?: string;
   // Where the profile is edited.
   readonly editUrl: string;
   // "api": sync_profiles.py writes it. "manual": someone pastes it.
@@ -24,6 +27,13 @@ export type BrandPlatform = {
 };
 
 const website: BrandField = { id: "website", label: "Website", text: SITE_ORIGIN };
+
+// The public address of a profile is whatever /links shows for it.
+function publicLink(label: string): string {
+  const entry = links.find((link) => link.label === label);
+  if (!entry) throw new Error(`No link labelled ${label} in links.ts`);
+  return entry.url;
+}
 
 const shortBio =
   "Systems & AI infrastructure engineer: open-weight LLM inference & post-training on constrained/idle GPUs, Linux platforms. Mesh-LLM & Nixpkgs maintainer.";
@@ -58,6 +68,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "github",
     name: "GitHub",
+    profileUrl: publicLink("GitHub"),
     editUrl: "https://github.com/settings/profile",
     sync: "api",
     fields: [
@@ -71,6 +82,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "huggingface",
     name: "Hugging Face",
+    profileUrl: publicLink("Hugging Face"),
     editUrl: "https://huggingface.co/settings/profile",
     sync: "manual",
     fields: [
@@ -86,6 +98,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "linkedin",
     name: "LinkedIn",
+    profileUrl: publicLink("LinkedIn"),
     editUrl: "https://www.linkedin.com/in/martin-kleinberger",
     sync: "manual",
     fields: [
@@ -111,6 +124,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "xing",
     name: "Xing",
+    profileUrl: publicLink("Xing"),
     editUrl: "https://www.xing.com/profile/Martin_Kleinberger",
     sync: "manual",
     fields: [{ id: "bio", label: "About me", text: unifiedBio }, website],
@@ -118,6 +132,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "x",
     name: "X",
+    profileUrl: publicLink("X / Twitter"),
     editUrl: "https://x.com/settings/profile",
     sync: "manual",
     fields: [
@@ -133,6 +148,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "youtube",
     name: "YouTube",
+    profileUrl: publicLink("YouTube"),
     editUrl: "https://studio.youtube.com",
     sync: "manual",
     fields: [{ id: "description", label: "Channel description", text: youtubeDescription, maxLength: 1000 }],
@@ -140,6 +156,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "substack",
     name: "Substack",
+    profileUrl: publicLink("Substack"),
     editUrl: "https://kleinbem.substack.com/publish/settings",
     sync: "manual",
     fields: [
@@ -153,6 +170,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "devto",
     name: "DEV Community",
+    profileUrl: publicLink("DEV Community"),
     editUrl: "https://dev.to/settings",
     sync: "manual",
     fields: [{ id: "bio", label: "Bio", text: unifiedBio }, { ...website, label: "Website URL" }],
@@ -160,6 +178,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "nixos-discourse",
     name: "NixOS Discourse",
+    profileUrl: publicLink("NixOS Discourse"),
     editUrl: "https://discourse.nixos.org/u/kleinbem/preferences/profile",
     sync: "manual",
     fields: [{ id: "bio", label: "About me", text: unifiedBio }, website],
@@ -168,6 +187,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "google-developer",
     name: "Google Developer Profile",
+    profileUrl: publicLink("Google Developer"),
     editUrl: "https://developers.google.com/profile/u/kleinbem",
     sync: "manual",
     fields: [{ id: "bio", label: "Bio", text: unifiedBio }, website],
@@ -175,6 +195,7 @@ export const brandPlatforms: readonly BrandPlatform[] = [
   {
     id: "docker-hub",
     name: "Docker Hub",
+    profileUrl: publicLink("Docker Hub"),
     editUrl: "https://hub.docker.com/settings/general",
     sync: "manual",
     fields: [{ id: "bio", label: "Bio", text: unifiedBio }, website],

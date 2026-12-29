@@ -34,6 +34,7 @@ import {
 	syncNotes
 } from '../src/lib/server/studio/report.ts';
 import { looksLikePhoneNumber } from '../src/lib/server/studio/phone.ts';
+import { buildSpaces, otherPlaces } from '../src/lib/server/studio/spaces.ts';
 import { ensureSchema, SCHEMA_VERSION } from '../src/lib/server/studio/schema.ts';
 import type { SqlDatabase } from '../src/lib/server/studio/sql.ts';
 import { draftFromForm, revisionFromForm } from '../src/routes/studio/drafts/form.ts';
@@ -1098,4 +1099,125 @@ test('an agent edit over MCP must name the revision it read', async () => {
 	const stored = await getDraft(db, draft.id);
 	assert.equal(stored?.body, 'Agent: 19/50.');
 	assert.equal(stored?.origin, linkedinPost.origin);
+});
+
+// --- spaces ---
+
+async function spacesFor(
+	done: readonly string[],
+	sync: Parameters<typeof buildSpaces>[0]['sync'],
+	queue: Parameters<typeof buildSpaces>[0]['queue']
+) {
+	const fresh = await checklistEntries(new Map());
+	const marks = new Map(
+		fresh
+			.filter((entry) => done.includes(entry.platform.id))
+			.map((entry) => [entry.platform.id, { hash: entry.hash, at: NOW.toISOString() }])
+	);
+	return buildSpaces({ checklist: await checklistEntries(marks), sync, queue });
+}
+
+test('a space gathers its links, sync result, paste state and waiting drafts', async () => {
+	const parsed = parseSyncReport({
+		...report,
+		platforms: [
+			{ id: 'github', status: 'ok', findings: [{ status: 'ok', message: 'fields match' }] },
+			{ id: 'devto', status: 'manual', findings: [{ status: 'manual', message: 'bio missing' }] },
+			{ id: 'readme', status: 'ok', findings: [{ status: 'ok', message: 'links all posts' }] }
+		]
+	});
+	assert.ok(parsed.ok);
+	const { spaces, syncOnly } = await spacesFor(['devto', 'x', 'linkedin'], parsed.value, [
+		{ channel: 'x', status: 'draft' },
+		{ channel: 'x', status: 'approved' },
+		{ channel: 'x', status: 'approved' },
+		{ channel: 'discord', status: 'draft' }
+	]);
+	const byId = new Map(spaces.map((space) => [space.id, space]));
+
+	// Kept by the sync job: nothing to paste, and in step.
+	const github = byId.get('github');
+	assert.deepEqual(
+		[github?.kind, github?.pasted, github?.sync?.status, github?.drafts, github?.needsYou],
+		['api', null, 'ok', null, false]
+	);
+	assert.equal(github?.profileUrl, 'https://github.com/kleinbem');
+
+	// Pasted, but the sync still found something to do by hand.
+	const devto = byId.get('devto');
+	assert.deepEqual(devto?.sync, { status: 'manual', notes: ['bio missing'] });
+	assert.deepEqual([devto?.pasted?.state, devto?.needsYou], ['done', true]);
+
+	// A channel counts its own drafts and nobody else's.
+	assert.deepEqual(byId.get('x')?.drafts, { channel: 'x', toReview: 1, toPost: 2 });
+	assert.equal(byId.get('x')?.needsYou, true);
+	assert.deepEqual(byId.get('linkedin')?.drafts, { channel: 'linkedin', toReview: 0, toPost: 0 });
+	assert.equal(byId.get('linkedin')?.needsYou, false);
+
+	// Never pasted, no public page of its own.
+	const indeed = byId.get('indeed');
+	assert.deepEqual([indeed?.profileUrl, indeed?.pasted?.state, indeed?.needsYou], [null, 'todo', true]);
+
+	// What the sync checks besides the platforms is kept apart.
+	assert.deepEqual(syncOnly, [{ id: 'readme', status: 'ok', notes: [] }]);
+});
+
+test('spaces that need the owner come first, otherwise in the order of brand.ts', async () => {
+	const all = checklistPlatforms().map((platform) => platform.id);
+	const settled = await spacesFor(all, null, []);
+	assert.deepEqual(
+		settled.spaces.map((space) => space.id),
+		all
+	);
+	assert.ok(settled.spaces.every((space) => !space.needsYou && space.sync === null));
+
+	const { spaces } = await spacesFor(
+		all.filter((id) => id !== 'gravatar' && id !== 'xing'),
+		null,
+		[]
+	);
+	assert.deepEqual(
+		spaces.slice(0, 3).map((space) => [space.id, space.needsYou]),
+		[
+			['xing', true],
+			['gravatar', true],
+			['github', false]
+		]
+	);
+});
+
+test('other places are the public links no platform owns', () => {
+	const others = otherPlaces();
+	assert.deepEqual(
+		others.map((place) => place.label),
+		['GitHub Org', 'GitLab', 'crates.io']
+	);
+});
+
+test('the Studio manifest is public, installable and stays inside the Studio', () => {
+	const manifest = JSON.parse(
+		readFileSync(new URL('../static/studio.webmanifest', import.meta.url), 'utf8')
+	) as {
+		start_url: string;
+		scope: string;
+		display: string;
+		icons: { src: string; sizes: string; type: string }[];
+	};
+	assert.equal(manifest.display, 'standalone');
+	assert.equal(studioArea(manifest.start_url), 'page');
+	assert.ok(manifest.start_url.startsWith(manifest.scope));
+	// The browser fetches the manifest and its icons without the session.
+	assert.equal(studioArea('/studio.webmanifest'), null);
+	for (const icon of manifest.icons) {
+		assert.equal(studioArea(icon.src), null, icon.src);
+		const file = readFileSync(new URL(`../static${icon.src}`, import.meta.url));
+		if (icon.type === 'image/png') {
+			// Width and height sit at bytes 16 and 20 of a PNG.
+			assert.equal(`${file.readUInt32BE(16)}x${file.readUInt32BE(20)}`, icon.sizes, icon.src);
+		}
+	}
+	assert.deepEqual(
+		manifest.icons.filter((icon) => icon.type === 'image/png').map((icon) => icon.sizes),
+		['192x192', '512x512']
+	);
 });
