@@ -14,12 +14,16 @@ Usage:
   python3 scripts/sync_profiles.py --apply                # sync GitHub + HF cards
   python3 scripts/sync_profiles.py --apply --syndicate-devto
   python3 scripts/sync_profiles.py --fail-on-drift        # exit 2 when drift exists (for CI alerts)
+  python3 scripts/sync_profiles.py --json-report out.json # per-platform status for Brand Studio
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import json
+import os
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sync_profiles_lib.audit import (
@@ -49,19 +53,21 @@ from sync_profiles_lib.models import (
     BLOG_DISTILL,
     BLOG_LAYERSTREAM,
     DEFAULT_DEVTO_TAGS,
-    GITHUB_BIO,
-    GITHUB_COMPANY,
     GITHUB_HOST,
     HF_DEFAULT_BACKLINK,
     HF_SPECIAL_BACKLINKS,
     PROFILE_READMES,
     SITE_URL,
     BlogPostMeta,
+    Finding,
     HfRepoSpec,
     HttpStatusError,
+    Platform,
     SsotProfile,
+    Status,
     SyncResult,
 )
+from sync_profiles_lib.report import Report, build_report_payload, worst_status
 from sync_profiles_lib.ssot import (
     _is_yaml_bool_true,
     _normalize_devto_tags,
@@ -75,18 +81,20 @@ from sync_profiles_lib.ssot import (
 __all__ = [
     "BLOG_DISTILL",
     "BLOG_LAYERSTREAM",
-    "BlogPostMeta",
     "DEFAULT_DEVTO_TAGS",
-    "GITHUB_BIO",
-    "GITHUB_COMPANY",
     "GITHUB_HOST",
     "HF_DEFAULT_BACKLINK",
     "HF_SPECIAL_BACKLINKS",
-    "HfRepoSpec",
-    "HttpStatusError",
     "PROFILE_READMES",
     "SITE_URL",
+    "BlogPostMeta",
+    "Finding",
+    "HfRepoSpec",
+    "HttpStatusError",
+    "Platform",
+    "Report",
     "SsotProfile",
+    "Status",
     "SyncResult",
     "_build_hf_commit_ndjson",
     "_canonical_url_is_live",
@@ -104,6 +112,8 @@ __all__ = [
     "_resolve_hf_token",
     "_strip_unquoted_yaml_comment",
     "_unquote_yaml_scalar",
+    "actions_run_url",
+    "build_report_payload",
     "check_profile_readmes",
     "check_public_web_profiles",
     "inject_hf_backlink",
@@ -116,6 +126,7 @@ __all__ = [
     "sync_devto_articles",
     "sync_github",
     "sync_huggingface_cards",
+    "worst_status",
 ]
 
 
@@ -142,7 +153,23 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Exit 2 when actionable drift remains after the pass (for CI alert jobs).",
     )
+    parser.add_argument(
+        "--json-report",
+        type=Path,
+        metavar="PATH",
+        help="Also write the per-platform result as JSON to PATH.",
+    )
     return parser.parse_args(argv)
+
+
+def actions_run_url(env: Mapping[str, str]) -> str | None:
+    """Return the GitHub Actions run URL, or None outside a workflow run."""
+    server = env.get("GITHUB_SERVER_URL")
+    repository = env.get("GITHUB_REPOSITORY")
+    run_id = env.get("GITHUB_RUN_ID")
+    if not (server and repository and run_id):
+        return None
+    return f"{server}/{repository}/actions/runs/{run_id}"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -152,20 +179,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     ssot = load_ssot(repo_root)
     posts = load_published_posts(repo_root)
 
+    report = Report()
     res = SyncResult()
-    res = res.combine(sync_github(ssot, apply=args.apply))
-    res = res.combine(sync_huggingface_cards(apply=args.apply))
-    res = res.combine(check_profile_readmes(posts))
+    res = res.combine(sync_github(ssot, apply=args.apply, report=report))
+    res = res.combine(sync_huggingface_cards(apply=args.apply, report=report))
+    res = res.combine(check_profile_readmes(posts, report=report))
     if args.syndicate_devto:
         res = res.combine(
             sync_devto_articles(
                 posts,
                 expected_username=ssot.github_login,
                 apply=args.apply,
+                report=report,
                 draft=args.devto_draft,
             )
         )
-    res = res.combine(check_public_web_profiles())
+    res = res.combine(check_public_web_profiles(report=report))
+
+    if args.json_report is not None:
+        payload = build_report_payload(
+            report.findings,
+            overall="error" if res.errors else "drift" if res.drift else "clean",
+            applied=args.apply,
+            generated_at=datetime.now(UTC),
+            run_url=actions_run_url(os.environ),
+        )
+        args.json_report.write_text(
+            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+        )
 
     if res.errors:
         return 1

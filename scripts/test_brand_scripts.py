@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -89,6 +93,100 @@ class SyncProfilesTests(unittest.TestCase):
         self.assertEqual(ssot.github_login, "kleinbem")
         self.assertEqual(ssot.twitter_username, "kleinbem")
         self.assertEqual(len(ssot.desired_github_socials), 4)
+
+    def test_load_ssot_reads_github_copy_from_brand_ts(self) -> None:
+        ssot = sync_profiles.load_ssot(REPO_ROOT)
+        self.assertEqual(ssot.github_company, "@kleinbem-dev")
+        self.assertIn("Mesh-LLM & Nixpkgs maintainer", ssot.github_bio)
+        self.assertLessEqual(len(ssot.github_bio), 160)
+
+    def test_report_platform_ids_exist_in_brand_ts(self) -> None:
+        brand_uri = (REPO_ROOT / "src" / "lib" / "data" / "brand.ts").as_uri()
+        proc = subprocess.run(
+            [
+                "node",
+                "--experimental-strip-types",
+                "--input-type=module",
+                "-e",
+                (
+                    f"import {{ brandPlatforms }} from {json.dumps(brand_uri)};"
+                    "console.log(JSON.stringify(brandPlatforms.map((p) => p.id)));"
+                ),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        brand_ids = set(json.loads(proc.stdout))
+        report_ids = {p.value for p in sync_profiles.Platform} - {"readme"}
+        self.assertLessEqual(report_ids, brand_ids)
+
+    def test_report_groups_findings_and_takes_the_worst_status(self) -> None:
+        platform, status = sync_profiles.Platform, sync_profiles.Status
+        report = sync_profiles.Report()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            report.add(platform.DEVTO, status.SKIPPED, "syndication skipped")
+            report.add(platform.GITHUB, status.OK, "fields match")
+            report.add(platform.DEVTO, status.MANUAL, "bio missing")
+            report.add(platform.GITHUB, status.UPDATED, "socials")
+        self.assertEqual(
+            out.getvalue().splitlines()[0], "[devto] SKIPPED: syndication skipped"
+        )
+
+        payload = sync_profiles.build_report_payload(
+            report.findings,
+            overall="drift",
+            applied=True,
+            generated_at=datetime(2026, 12, 29, 9, 0, tzinfo=UTC),
+            run_url=None,
+        )
+        self.assertEqual(payload["schema"], 1)
+        self.assertEqual(payload["generated_at"], "2026-12-29T09:00:00+00:00")
+        self.assertEqual(
+            [(p["id"], p["status"]) for p in payload["platforms"]],
+            [("devto", "manual"), ("github", "updated")],
+        )
+        self.assertEqual(
+            payload["platforms"][0]["findings"][1],
+            {"status": "manual", "message": "bio missing"},
+        )
+
+    def test_worst_status_orders_error_over_drift_over_manual(self) -> None:
+        status = sync_profiles.Status
+        self.assertIs(
+            sync_profiles.worst_status([status.MANUAL, status.ERROR, status.DRIFT]),
+            status.ERROR,
+        )
+        self.assertIs(
+            sync_profiles.worst_status([status.MANUAL, status.DRIFT, status.OK]),
+            status.DRIFT,
+        )
+        self.assertIs(
+            sync_profiles.worst_status([status.SKIPPED, status.OK]), status.OK
+        )
+
+    def test_report_payload_rejects_a_naive_timestamp(self) -> None:
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            sync_profiles.build_report_payload(
+                (),
+                overall="clean",
+                applied=False,
+                generated_at=datetime(2026, 12, 29, 9, 0),
+                run_url=None,
+            )
+
+    def test_actions_run_url_needs_all_three_variables(self) -> None:
+        env = {
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "kleinbem/kleinbem-site",
+            "GITHUB_RUN_ID": "42",
+        }
+        self.assertEqual(
+            sync_profiles.actions_run_url(env),
+            "https://github.com/kleinbem/kleinbem-site/actions/runs/42",
+        )
+        del env["GITHUB_RUN_ID"]
+        self.assertIsNone(sync_profiles.actions_run_url(env))
 
     def test_build_hf_commit_ndjson_encodes_parent_and_base64(self) -> None:
         raw = sync_profiles._build_hf_commit_ndjson(

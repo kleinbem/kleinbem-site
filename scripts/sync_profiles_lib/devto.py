@@ -8,7 +8,15 @@ import os
 from collections.abc import Sequence
 
 from .http import _fetch_json, _https_request, _norm_url
-from .models import SITE_URL, BlogPostMeta, HttpStatusError, SyncResult
+from .models import (
+    SITE_URL,
+    BlogPostMeta,
+    HttpStatusError,
+    Platform,
+    Status,
+    SyncResult,
+)
+from .report import Report
 from .ssot import _normalize_devto_tags
 
 
@@ -34,12 +42,15 @@ def sync_devto_articles(
     *,
     expected_username: str,
     apply: bool,
+    report: Report,
     draft: bool = False,
 ) -> SyncResult:
     """Syndicate published kleinbem-site blog posts to DEV.to with canonical_url."""
     api_key = os.environ.get("DEVTO_API_KEY") or None
     if not api_key:
-        print("[dev.to] SKIP syndication: DEVTO_API_KEY not set")
+        report.add(
+            Platform.DEVTO, Status.SKIPPED, "syndication skipped: DEVTO_API_KEY not set"
+        )
         return SyncResult()
 
     headers = {
@@ -49,12 +60,16 @@ def sync_devto_articles(
     try:
         me = _fetch_json("https://dev.to/api/users/me", headers=headers)
     except (http.client.HTTPException, OSError, ValueError) as exc:
-        print(f"[dev.to] WARN: cannot verify authenticated user ({exc})")
+        report.add(
+            Platform.DEVTO, Status.ERROR, f"cannot verify authenticated user ({exc})"
+        )
         return SyncResult(errors=1)
     if not isinstance(me, dict) or me.get("username") != expected_username:
-        print(
-            f"[dev.to] ERROR: DEVTO_API_KEY belongs to {me.get('username') if isinstance(me, dict) else None!r}, "
-            f"expected {expected_username!r}; refusing to write"
+        report.add(
+            Platform.DEVTO,
+            Status.ERROR,
+            f"DEVTO_API_KEY belongs to {me.get('username') if isinstance(me, dict) else None!r}, "
+            f"expected {expected_username!r}; refusing to write",
         )
         return SyncResult(errors=1)
 
@@ -66,10 +81,14 @@ def sync_devto_articles(
                 headers=headers,
             )
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(f"[dev.to] WARN: cannot list existing articles ({exc})")
+            report.add(
+                Platform.DEVTO, Status.ERROR, f"cannot list existing articles ({exc})"
+            )
             return SyncResult(errors=1)
         if not isinstance(page_raw, list):
-            print("[dev.to] WARN: unexpected /api/articles/me/all payload")
+            report.add(
+                Platform.DEVTO, Status.ERROR, "unexpected /api/articles/me/all payload"
+            )
             return SyncResult(errors=1)
         existing_items.extend(item for item in page_raw if isinstance(item, dict))
         if len(page_raw) < 100:
@@ -99,12 +118,18 @@ def sync_devto_articles(
         }
         if existing is None:
             if not apply:
-                print(f"[dev.to] DRIFT: /blog/{post.slug} not yet syndicated")
+                report.add(
+                    Platform.DEVTO,
+                    Status.DRIFT,
+                    f"/blog/{post.slug} not yet syndicated",
+                )
                 drift += 1
                 continue
             if want_published and not _canonical_url_is_live(post.canonical_url):
-                print(
-                    f"[dev.to] DRIFT: skipping /blog/{post.slug} — canonical URL is not live yet ({post.canonical_url})"
+                report.add(
+                    Platform.DEVTO,
+                    Status.DRIFT,
+                    f"skipping /blog/{post.slug} — canonical URL is not live yet ({post.canonical_url})",
                 )
                 drift += 1
                 continue
@@ -115,9 +140,13 @@ def sync_devto_articles(
                     headers=write_headers,
                     body_bytes=json.dumps(article_payload).encode(),
                 )
-                print(f"[dev.to] CREATED: /blog/{post.slug}")
+                report.add(Platform.DEVTO, Status.UPDATED, f"created /blog/{post.slug}")
             except (http.client.HTTPException, OSError, ValueError) as exc:
-                print(f"[dev.to] ERROR creating /blog/{post.slug}: {exc}")
+                report.add(
+                    Platform.DEVTO,
+                    Status.ERROR,
+                    f"cannot create /blog/{post.slug}: {exc}",
+                )
                 errors += 1
             continue
 
@@ -141,11 +170,15 @@ def sync_devto_articles(
             and existing_body == post.body_markdown.strip()
         )
         if same:
-            print(f"[dev.to] OK: /blog/{post.slug} matches canonical post")
+            report.add(
+                Platform.DEVTO, Status.OK, f"/blog/{post.slug} matches canonical post"
+            )
             continue
         if not apply:
-            print(
-                f"[dev.to] DRIFT: /blog/{post.slug} content/metadata differs on DEV.to"
+            report.add(
+                Platform.DEVTO,
+                Status.DRIFT,
+                f"/blog/{post.slug} content/metadata differs on DEV.to",
             )
             drift += 1
             continue
@@ -154,15 +187,21 @@ def sync_devto_articles(
             and not bool(existing.get("published"))
             and not _canonical_url_is_live(post.canonical_url)
         ):
-            print(
-                f"[dev.to] DRIFT: skipping /blog/{post.slug} — canonical URL is not live yet ({post.canonical_url})"
+            report.add(
+                Platform.DEVTO,
+                Status.DRIFT,
+                f"skipping /blog/{post.slug} — canonical URL is not live yet ({post.canonical_url})",
             )
             drift += 1
             continue
 
         article_id = existing.get("id")
         if not isinstance(article_id, int):
-            print(f"[dev.to] ERROR: missing integer article id for /blog/{post.slug}")
+            report.add(
+                Platform.DEVTO,
+                Status.ERROR,
+                f"missing integer article id for /blog/{post.slug}",
+            )
             errors += 1
             continue
         try:
@@ -172,9 +211,13 @@ def sync_devto_articles(
                 headers=write_headers,
                 body_bytes=json.dumps(article_payload).encode(),
             )
-            print(f"[dev.to] UPDATED: /blog/{post.slug} (id={article_id})")
+            report.add(
+                Platform.DEVTO, Status.UPDATED, f"/blog/{post.slug} (id={article_id})"
+            )
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(f"[dev.to] ERROR updating /blog/{post.slug}: {exc}")
+            report.add(
+                Platform.DEVTO, Status.ERROR, f"cannot update /blog/{post.slug}: {exc}"
+            )
             errors += 1
 
     active_canonicals = {_norm_url(post.canonical_url) for post in posts}
@@ -185,8 +228,10 @@ def sync_devto_articles(
             and canonical not in active_canonicals
             and bool(item.get("published"))
         ):
-            print(
-                f"[dev.to] DRIFT: published DEV.to article {canonical} is no longer in published posts (withdraw manually if intended)"
+            report.add(
+                Platform.DEVTO,
+                Status.DRIFT,
+                f"published DEV.to article {canonical} is no longer in published posts (withdraw manually if intended)",
             )
             drift += 1
 

@@ -7,7 +7,15 @@ import re
 from collections.abc import Sequence
 
 from .http import _fetch_https_text, _fetch_json
-from .models import PROFILE_READMES, SITE_URL, BlogPostMeta, SyncResult
+from .models import (
+    PROFILE_READMES,
+    SITE_URL,
+    BlogPostMeta,
+    Platform,
+    Status,
+    SyncResult,
+)
+from .report import Report
 
 
 def _readme_links_post(content: str, slug: str) -> bool:
@@ -16,7 +24,9 @@ def _readme_links_post(content: str, slug: str) -> bool:
     return re.search(pattern, content) is not None
 
 
-def check_profile_readmes(posts: Sequence[BlogPostMeta]) -> SyncResult:
+def check_profile_readmes(
+    posts: Sequence[BlogPostMeta], *, report: Report
+) -> SyncResult:
     """Verify published blog posts are cross-linked from personal and org GitHub READMEs."""
     errors = 0
     drift = 0
@@ -24,7 +34,7 @@ def check_profile_readmes(posts: Sequence[BlogPostMeta]) -> SyncResult:
         try:
             content = _fetch_https_text(raw_url, timeout_s=15.0)
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(f"[readme] WARN: cannot fetch {label} ({exc})")
+            report.add(Platform.README, Status.ERROR, f"cannot fetch {label} ({exc})")
             errors += 1
             continue
 
@@ -32,17 +42,23 @@ def check_profile_readmes(posts: Sequence[BlogPostMeta]) -> SyncResult:
             p.slug for p in posts if not _readme_links_post(content, p.slug)
         ]
         if not missing_slugs:
-            print(f"[readme] OK: {label} links all {len(posts)} published blog post(s)")
+            report.add(
+                Platform.README,
+                Status.OK,
+                f"{label} links all {len(posts)} published blog post(s)",
+            )
         else:
             drift += len(missing_slugs)
-            print(
-                f"[readme] DRIFT: {label} missing blog link(s): {', '.join(missing_slugs)}"
+            report.add(
+                Platform.README,
+                Status.DRIFT,
+                f"{label} missing blog link(s): {', '.join(missing_slugs)}",
             )
 
     return SyncResult(errors=errors, drift=drift)
 
 
-def check_public_web_profiles() -> SyncResult:
+def check_public_web_profiles(*, report: Report) -> SyncResult:
     """Read-only status check for public JSON profiles without local write tokens."""
     errors = 0
     drift = 0
@@ -52,14 +68,16 @@ def check_public_web_profiles() -> SyncResult:
             summary = devto.get("summary")
             website = devto.get("website_url")
             if summary and website and "kleinbem.dev" in str(website):
-                print("[dev.to] OK: bio and website_url populated")
+                report.add(Platform.DEVTO, Status.OK, "bio and website_url populated")
             else:
                 drift += 1
-                print(
-                    f"[dev.to] MANUAL: summary={bool(summary)} website_url={website!r}"
+                report.add(
+                    Platform.DEVTO,
+                    Status.MANUAL,
+                    f"profile bio set: {bool(summary)}, website_url={website!r}",
                 )
     except (http.client.HTTPException, OSError, ValueError) as exc:
-        print(f"[dev.to] WARN: {exc}")
+        report.add(Platform.DEVTO, Status.ERROR, f"cannot read public profile ({exc})")
         errors += 1
 
     try:
@@ -68,13 +86,21 @@ def check_public_web_profiles() -> SyncResult:
             user = disc["user"]
             if user.get("profile_hidden") is True:
                 drift += 1
-                print(
-                    "[discourse.nixos.org] MANUAL: profile_hidden=True (uncheck in Preferences -> Interface)"
+                report.add(
+                    Platform.NIXOS_DISCOURSE,
+                    Status.MANUAL,
+                    "profile_hidden=True (uncheck in Preferences -> Interface)",
                 )
             else:
-                print("[discourse.nixos.org] OK: public profile visible")
+                report.add(
+                    Platform.NIXOS_DISCOURSE, Status.OK, "public profile visible"
+                )
     except (http.client.HTTPException, OSError, ValueError) as exc:
-        print(f"[discourse.nixos.org] WARN: {exc}")
+        report.add(
+            Platform.NIXOS_DISCOURSE,
+            Status.ERROR,
+            f"cannot read public profile ({exc})",
+        )
         errors += 1
 
     return SyncResult(errors=errors, drift=drift)

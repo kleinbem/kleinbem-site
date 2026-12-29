@@ -21,8 +21,11 @@ from .models import (
     HF_SPECIAL_BACKLINKS,
     HfRepoSpec,
     HttpStatusError,
+    Platform,
+    Status,
     SyncResult,
 )
+from .report import Report
 
 
 def list_public_hf_repos(author: str = "kleinbem") -> list[HfRepoSpec]:
@@ -145,12 +148,14 @@ def _build_hf_commit_ndjson(
     return f"{header}\n{file_op}\n".encode()
 
 
-def sync_huggingface_cards(*, apply: bool) -> SyncResult:
+def sync_huggingface_cards(*, apply: bool, report: Report) -> SyncResult:
     """Audit or atomically commit kleinbem.dev backlinks across public Hugging Face cards."""
     try:
         repos = list_public_hf_repos("kleinbem")
     except (http.client.HTTPException, OSError, ValueError) as exc:
-        print(f"[hf] WARN: cannot list public repos ({exc})")
+        report.add(
+            Platform.HUGGING_FACE, Status.ERROR, f"cannot list public repos ({exc})"
+        )
         return SyncResult(errors=1)
 
     failures = 0
@@ -165,29 +170,41 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
             if exc.status == 404:
                 missing.append((spec, None))
                 if not apply:
-                    print(
-                        f"[hf] DRIFT: {spec.repo_type}:{spec.repo_id} has no README.md"
+                    report.add(
+                        Platform.HUGGING_FACE,
+                        Status.DRIFT,
+                        f"{spec.repo_type}:{spec.repo_id} has no README.md",
                     )
                 continue
-            print(
-                f"[hf] WARN {spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})"
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.ERROR,
+                f"{spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})",
             )
             failures += 1
             continue
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(
-                f"[hf] WARN {spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})"
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.ERROR,
+                f"{spec.repo_type}:{spec.repo_id}: cannot fetch README ({exc})",
             )
             failures += 1
             continue
 
         if "kleinbem.dev" in readme:
-            print(f"[hf] OK: {spec.repo_type}:{spec.repo_id} links to kleinbem.dev")
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.OK,
+                f"{spec.repo_type}:{spec.repo_id} links to kleinbem.dev",
+            )
         else:
             missing.append((spec, readme))
             if not apply:
-                print(
-                    f"[hf] DRIFT: {spec.repo_type}:{spec.repo_id} missing kleinbem.dev backlink"
+                report.add(
+                    Platform.HUGGING_FACE,
+                    Status.DRIFT,
+                    f"{spec.repo_type}:{spec.repo_id} missing kleinbem.dev backlink",
                 )
 
     if not missing or not apply:
@@ -195,8 +212,10 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
 
     hf_token = _resolve_hf_token()
     if not hf_token:
-        print(
-            f"[hf] SKIP apply: HF_CARDS_TOKEN not set ({len(missing)} card(s) still missing backlinks)"
+        report.add(
+            Platform.HUGGING_FACE,
+            Status.DRIFT,
+            f"HF_CARDS_TOKEN not set: {len(missing)} card(s) still missing backlinks",
         )
         return SyncResult(errors=failures, drift=len(missing))
 
@@ -205,8 +224,10 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
         try:
             base_sha = _fetch_hf_main_sha(spec)
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(
-                f"[hf] ERROR reading main SHA for {spec.repo_type}:{spec.repo_id}: {exc}"
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.ERROR,
+                f"cannot read main SHA for {spec.repo_type}:{spec.repo_id}: {exc}",
             )
             failures += 1
             remaining_drift += 1
@@ -222,15 +243,19 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
             if exc.status == 404:
                 original = None
             else:
-                print(
-                    f"[hf] ERROR fetching pinned README for {spec.repo_type}:{spec.repo_id}: {exc}"
+                report.add(
+                    Platform.HUGGING_FACE,
+                    Status.ERROR,
+                    f"cannot fetch pinned README for {spec.repo_type}:{spec.repo_id}: {exc}",
                 )
                 failures += 1
                 remaining_drift += 1
                 continue
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(
-                f"[hf] ERROR fetching pinned README for {spec.repo_type}:{spec.repo_id}: {exc}"
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.ERROR,
+                f"cannot fetch pinned README for {spec.repo_type}:{spec.repo_id}: {exc}",
             )
             failures += 1
             remaining_drift += 1
@@ -242,8 +267,10 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
         else:
             updated = inject_hf_backlink(original, line)
             if updated == original:
-                print(
-                    f"[hf] OK: {spec.repo_type}:{spec.repo_id} already links to kleinbem.dev"
+                report.add(
+                    Platform.HUGGING_FACE,
+                    Status.OK,
+                    f"{spec.repo_type}:{spec.repo_id} already links to kleinbem.dev",
                 )
                 continue
 
@@ -267,11 +294,17 @@ def sync_huggingface_cards(*, apply: bool) -> SyncResult:
                 body_bytes=payload,
                 timeout_s=20.0,
             )
-            print(f"[hf] UPDATED: {spec.repo_type}:{spec.repo_id}")
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.UPDATED,
+                f"{spec.repo_type}:{spec.repo_id}",
+            )
         except (http.client.HTTPException, OSError, ValueError) as exc:
-            print(
-                f"[hf] ERROR committing {spec.repo_type}:{spec.repo_id}: {exc} "
-                "(check HF_CARDS_TOKEN repo-write permission)"
+            report.add(
+                Platform.HUGGING_FACE,
+                Status.ERROR,
+                f"cannot commit {spec.repo_type}:{spec.repo_id}: {exc} "
+                "(check HF_CARDS_TOKEN repo-write permission)",
             )
             failures += 1
             remaining_drift += 1
