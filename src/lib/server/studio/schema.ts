@@ -17,10 +17,14 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
 			decided_at TEXT,
-			posted_url TEXT
+			posted_url TEXT,
+			revision INTEGER NOT NULL DEFAULT 1,
+			agent_written INTEGER NOT NULL DEFAULT 0
 		)`,
 		'CREATE INDEX IF NOT EXISTS drafts_by_status ON drafts (status, id)',
-		'CREATE INDEX IF NOT EXISTS drafts_by_origin ON drafts (origin, channel)',
+		// One draft per origin and channel, however many callers file at once.
+		`CREATE UNIQUE INDEX IF NOT EXISTS drafts_one_per_origin
+			ON drafts (origin, channel) WHERE origin <> ''`,
 		`CREATE TABLE IF NOT EXISTS checklist (
 			platform TEXT PRIMARY KEY,
 			done_hash TEXT NOT NULL,

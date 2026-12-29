@@ -46,7 +46,9 @@ function draftFromRow(row: SqlRow): Draft {
 		sources,
 		origin: text(row, 'origin'),
 		status: status as DraftStatus,
+		revision: integer(row, 'revision'),
 		createdBy,
+		agentWritten: integer(row, 'agent_written') === 1,
 		createdAt: text(row, 'created_at'),
 		updatedAt: text(row, 'updated_at'),
 		decidedAt: optionalText(row, 'decided_at'),
@@ -54,15 +56,17 @@ function draftFromRow(row: SqlRow): Draft {
 	};
 }
 
+// Filters in SQL, so the row limit applies to what was asked for.
 export async function listDrafts(
 	db: SqlDatabase,
-	filter: { status?: DraftStatus; channel?: Channel } = {}
+	filter: { statuses?: readonly DraftStatus[]; channel?: Channel } = {}
 ): Promise<Draft[]> {
 	const where: string[] = [];
 	const params: string[] = [];
-	if (filter.status !== undefined) {
-		where.push('status = ?');
-		params.push(filter.status);
+	if (filter.statuses !== undefined) {
+		if (filter.statuses.length === 0) return [];
+		where.push(`status IN (${filter.statuses.map(() => '?').join(', ')})`);
+		params.push(...filter.statuses);
 	}
 	if (filter.channel !== undefined) {
 		where.push('channel = ?');
@@ -90,16 +94,20 @@ export async function findDraftByOrigin(
 	return rows[0] ? draftFromRow(rows[0]) : null;
 }
 
+// Returns null when a draft for the same origin and channel already exists
+// (the unique index decides, so two callers at once cannot both insert).
 export async function insertDraft(
 	db: SqlDatabase,
 	content: DraftContent,
 	actor: Actor,
 	now: Date
-): Promise<Draft> {
+): Promise<Draft | null> {
 	const at = now.toISOString();
 	const rows = await db.query(
-		`INSERT INTO drafts (channel, title, body, sources, origin, status, created_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?) RETURNING *`,
+		`INSERT INTO drafts
+		 (channel, title, body, sources, origin, status, created_by, agent_written, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)
+		 ON CONFLICT DO NOTHING RETURNING *`,
 		[
 			content.channel,
 			content.title,
@@ -107,24 +115,30 @@ export async function insertDraft(
 			JSON.stringify(content.sources),
 			content.origin,
 			actor,
+			actor === 'agent' ? 1 : 0,
 			at,
 			at
 		]
 	);
-	if (!rows[0]) throw new Error('Insert returned no draft');
-	return draftFromRow(rows[0]);
+	return rows[0] ? draftFromRow(rows[0]) : null;
 }
 
+// Every write names the revision it was based on and applies only if that is
+// still the stored one. Null means somebody else wrote first.
+//
 // Changed text is a new text: whatever was decided about the old one is void.
 export async function updateDraftContent(
 	db: SqlDatabase,
-	id: number,
+	based: Pick<Draft, 'id' | 'revision'>,
 	content: DraftContent,
+	actor: Actor,
 	now: Date
-): Promise<void> {
-	await db.run(
+): Promise<Draft | null> {
+	const rows = await db.query(
 		`UPDATE drafts SET channel = ?, title = ?, body = ?, sources = ?, origin = ?,
-		 status = 'draft', decided_at = NULL, updated_at = ? WHERE id = ?`,
+		 status = 'draft', decided_at = NULL, updated_at = ?, revision = revision + 1,
+		 agent_written = MAX(agent_written, ?)
+		 WHERE id = ? AND revision = ? RETURNING *`,
 		[
 			content.channel,
 			content.title,
@@ -132,23 +146,29 @@ export async function updateDraftContent(
 			JSON.stringify(content.sources),
 			content.origin,
 			now.toISOString(),
-			id
+			actor === 'agent' ? 1 : 0,
+			based.id,
+			based.revision
 		]
 	);
+	return rows[0] ? draftFromRow(rows[0]) : null;
 }
 
 export async function setDraftStatus(
 	db: SqlDatabase,
-	id: number,
+	based: Pick<Draft, 'id' | 'revision'>,
 	status: DraftStatus,
 	postedUrl: string | null,
 	now: Date
-): Promise<void> {
+): Promise<Draft | null> {
 	const at = now.toISOString();
-	await db.run(
-		'UPDATE drafts SET status = ?, decided_at = ?, posted_url = ?, updated_at = ? WHERE id = ?',
-		[status, status === 'draft' ? null : at, postedUrl, at, id]
+	const rows = await db.query(
+		`UPDATE drafts SET status = ?, decided_at = ?, posted_url = ?, updated_at = ?,
+		 revision = revision + 1
+		 WHERE id = ? AND revision = ? RETURNING *`,
+		[status, status === 'draft' ? null : at, postedUrl, at, based.id, based.revision]
 	);
+	return rows[0] ? draftFromRow(rows[0]) : null;
 }
 
 export async function draftCounts(db: SqlDatabase): Promise<Record<DraftStatus, number>> {

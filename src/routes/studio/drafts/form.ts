@@ -5,9 +5,10 @@ export function draftFromForm(form: FormData): Record<string, unknown> {
 		title: form.get('title'),
 		body: form.get('body'),
 		origin: form.get('origin') ?? '',
-		// One link per line in the form.
+		// One link per line. A link may hold a space, so lines are not split further.
 		sources: String(form.get('sources') ?? '')
-			.split(/\s+/)
+			.split(/\r?\n/)
+			.map((source) => source.trim())
 			.filter((source) => source !== '')
 	};
 }
@@ -22,4 +23,10 @@ export function typedValues(form: FormData) {
 		origin: value('origin'),
 		sources: value('sources')
 	};
+}
+
+// The revision of the draft the form was rendered from.
+export function revisionFromForm(form: FormData): number | null {
+	const value = form.get('revision');
+	return typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : null;
 }

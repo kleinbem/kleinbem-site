@@ -2,13 +2,8 @@
 // owner has pasted the current version. "Done" stores a hash of the copy, so
 // an entry turns stale by itself when the SSOT changes.
 import { brandPlatforms, type BrandField, type BrandPlatform } from '#lib/data/brand.ts';
-import {
-	certifications,
-	education,
-	experience,
-	languages,
-	skills
-} from '#lib/data/experience.ts';
+import { certifications, education, experience, languages } from '#lib/data/experience.ts';
+import { links } from '#lib/data/links.ts';
 import { site } from '#lib/data/site.ts';
 
 export type ChecklistState = 'todo' | 'done' | 'stale';
@@ -68,9 +63,11 @@ export async function checklistEntries(
 	);
 }
 
+// Exactly what scripts/build_cv_lib/ssot.py reads; a test keeps the two lists equal.
+const CV_INPUTS = { site, links, experience, education, certifications, languages };
+export const CV_INPUT_NAMES: readonly string[] = Object.keys(CV_INPUTS);
+
 // Changes whenever anything the CV is built from changes.
 export function cvSsotHash(): Promise<string> {
-	return sha256Hex(
-		JSON.stringify({ site, experience, skills, education, certifications, languages })
-	);
+	return sha256Hex(JSON.stringify(CV_INPUTS));
 }

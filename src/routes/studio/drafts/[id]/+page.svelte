@@ -116,11 +116,13 @@
 <div class="mt-8 flex flex-wrap items-end gap-3">
 	{#if draft.status === 'draft'}
 		<form method="POST" action="?/approve" use:enhance>
+			<input type="hidden" name="revision" value={draft.revision} />
 			<button class={primaryButton} disabled={errors.length > 0}>Approve</button>
 		</form>
 	{/if}
 	{#if draft.status === 'approved'}
 		<form method="POST" action="?/post" use:enhance class="flex flex-wrap items-end gap-2">
+			<input type="hidden" name="revision" value={draft.revision} />
 			<div>
 				<label for="postedUrl" class={labelClass}>Link to the post (optional)</label>
 				<input
@@ -136,11 +138,13 @@
 	{/if}
 	{#if draft.status === 'draft' || draft.status === 'approved'}
 		<form method="POST" action="?/reject" use:enhance>
+			<input type="hidden" name="revision" value={draft.revision} />
 			<button class={quietButton}>Reject</button>
 		</form>
 	{/if}
 	{#if draft.status === 'approved' || draft.status === 'rejected'}
 		<form method="POST" action="?/reopen" use:enhance>
+			<input type="hidden" name="revision" value={draft.revision} />
 			<button class={quietButton}>Back to draft</button>
 		</form>
 	{/if}
@@ -217,6 +221,7 @@
 				></textarea>
 			</div>
 			<input type="hidden" name="origin" value={draft.origin} />
+			<input type="hidden" name="revision" value={draft.revision} />
 			<button class={primaryButton}>Save</button>
 		</form>
 	</details>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { SignJWT } from 'jose';
 import { brandPlatforms } from '../src/lib/data/brand.ts';
@@ -8,7 +9,13 @@ import {
 	studioAccess,
 	studioArea
 } from '../src/lib/server/studio/access.ts';
-import { checklistEntries, checklistPlatforms, copyHash } from '../src/lib/server/studio/checklist.ts';
+import { readTextLimited } from '../src/lib/server/body.ts';
+import {
+	checklistEntries,
+	checklistPlatforms,
+	copyHash,
+	CV_INPUT_NAMES
+} from '../src/lib/server/studio/checklist.ts';
 import {
 	canEdit,
 	lintDraft,
@@ -16,11 +23,15 @@ import {
 	parseDraftContent,
 	postLength,
 	splitPosts,
+	type Actor,
+	type DraftAction,
 	type LintIssue
 } from '../src/lib/server/studio/drafts.ts';
 import { callStudioTool, STUDIO_TOOLS } from '../src/lib/server/studio/mcp-tools.ts';
 import { parseSyncReport } from '../src/lib/server/studio/report.ts';
 import { ensureSchema, SCHEMA_VERSION } from '../src/lib/server/studio/schema.ts';
+import type { SqlDatabase } from '../src/lib/server/studio/sql.ts';
+import { draftFromForm, revisionFromForm } from '../src/routes/studio/drafts/form.ts';
 import {
 	decideDraft,
 	editDraft,
@@ -34,6 +45,7 @@ import {
 	clearChecklist,
 	getDraft,
 	latestSyncReport,
+	listDrafts,
 	markChecklist,
 	saveSyncReport
 } from '../src/lib/server/studio/store.ts';
@@ -51,6 +63,19 @@ const linkedinPost = {
 	sources: ['https://huggingface.co/datasets/kleinbem/mesh-moa-distill-v0'],
 	origin: 'blog:mesh-distill-plugin-orin-nano'
 };
+
+// Decides on whatever revision is stored, as a freshly loaded page would.
+async function decide(
+	db: SqlDatabase,
+	actor: Actor,
+	id: number,
+	action: DraftAction,
+	now: Date,
+	postedUrl?: unknown
+) {
+	const draft = await getDraft(db, id);
+	return decideDraft(db, actor, id, action, now, { revision: draft?.revision ?? 0, postedUrl });
+}
 
 function codes(issues: readonly LintIssue[]): string[] {
 	return issues.map((issue) => `${issue.severity}:${issue.code}`);
@@ -195,11 +220,11 @@ test('X threads split on --- lines and count links as 23 characters', () => {
 
 test('lint blocks an over-long X post and names which one', () => {
 	const body = `short\n---\n${'a'.repeat(281)}`;
-	const issues = lintDraft({ channel: 'x', body, sources: [], createdBy: 'owner' }, PROMOTION_OFF);
+	const issues = lintDraft({ channel: 'x', body, sources: [], agentWritten: false }, PROMOTION_OFF);
 	assert.deepEqual(codes(issues), ['error:too-long']);
 	assert.match(issues[0]?.message ?? '', /post 2 is 281 characters, limit 280/);
 	const fits = lintDraft(
-		{ channel: 'x', body: 'a'.repeat(280), sources: [], createdBy: 'owner' },
+		{ channel: 'x', body: 'a'.repeat(280), sources: [], agentWritten: false },
 		PROMOTION_OFF
 	);
 	assert.deepEqual(codes(fits), []);
@@ -207,7 +232,7 @@ test('lint blocks an over-long X post and names which one', () => {
 
 test('lint blocks an open [GAP] marker', () => {
 	const issues = lintDraft(
-		{ channel: 'discord', body: 'Released [GAP: version] today.', sources: [], createdBy: 'owner' },
+		{ channel: 'discord', body: 'Released [GAP: version] today.', sources: [], agentWritten: false },
 		PROMOTION_OFF
 	);
 	assert.deepEqual(codes(issues), ['error:gap']);
@@ -215,17 +240,17 @@ test('lint blocks an open [GAP] marker', () => {
 
 test('numbers without a source block the agent and only warn the owner', () => {
 	const draft = { channel: 'linkedin', body: 'Pass rate rose to 18/50.', sources: [] } as const;
-	assert.deepEqual(codes(lintDraft({ ...draft, createdBy: 'agent' }, PROMOTION_OFF)), [
+	assert.deepEqual(codes(lintDraft({ ...draft, agentWritten: true }, PROMOTION_OFF)), [
 		'error:unsourced-number'
 	]);
-	assert.deepEqual(codes(lintDraft({ ...draft, createdBy: 'owner' }, PROMOTION_OFF)), [
+	assert.deepEqual(codes(lintDraft({ ...draft, agentWritten: false }, PROMOTION_OFF)), [
 		'warning:unsourced-number'
 	]);
 	// Digits inside a link are not a claim.
 	assert.deepEqual(
 		codes(
 			lintDraft(
-				{ channel: 'linkedin', body: 'See https://github.com/Mesh-LLM/mesh-llm/pull/3298', sources: [], createdBy: 'agent' },
+				{ channel: 'linkedin', body: 'See https://github.com/Mesh-LLM/mesh-llm/pull/3298', sources: [], agentWritten: true },
 				PROMOTION_OFF
 			)
 		),
@@ -238,7 +263,7 @@ test('lint warns on site links only while promotion is off', () => {
 		channel: 'discord',
 		body: 'Write-up: https://www.kleinbem.dev/blog/a',
 		sources: [],
-		createdBy: 'owner'
+		agentWritten: false
 	} as const;
 	assert.deepEqual(codes(lintDraft(draft, { sitePromotion: false })), ['warning:site-link']);
 	assert.deepEqual(codes(lintDraft(draft, { sitePromotion: true })), []);
@@ -266,7 +291,7 @@ test('lint warns on unverifiable sources and daily-changing counts', () => {
 			channel: 'linkedin',
 			body: 'Now at 1,200 stars.',
 			sources: ['https://example.org/claim'],
-			createdBy: 'owner'
+			agentWritten: false
 		},
 		PROMOTION_OFF
 	);
@@ -311,6 +336,111 @@ test('the agent may edit only undecided drafts; nobody edits a posted one', () =
 	assert.equal(canEdit('posted', 'owner'), false);
 });
 
+test('national phone formats and phone numbers in any stored field are refused', () => {
+	for (const bad of [
+		{ ...linkedinPost, body: 'Call 021 123 4567 after six.' },
+		{ ...linkedinPost, body: 'Mobile: 087-123-4567' },
+		{ ...linkedinPost, body: 'Office (01) 234 5678.' },
+		{ ...linkedinPost, origin: 'contact:+353 21 123 4567' },
+		{ ...linkedinPost, sources: ['https://github.com/kleinbem?tel=+353211234567'] }
+	]) {
+		const result = parseDraftContent(bad);
+		assert.ok(!result.ok, JSON.stringify(bad).slice(0, 90));
+		assert.match(result.error, /phone number/);
+	}
+	// Figures a real post carries are not phone numbers.
+	for (const body of [
+		'Strict pass rate 18/50 on 2026-12-29, up from 1/50.',
+		'Decode throughput +28% on a 235B model; 0.5 s to first token.',
+		'Tested on 8 GB, 16 GB and 1024 512 2048 token windows.'
+	]) {
+		assert.ok(parseDraftContent({ ...linkedinPost, body }).ok, body);
+	}
+});
+
+test('X length is weighted: CJK and emoji count double', () => {
+	assert.equal(postLength('x', 'café'), 4);
+	assert.equal(postLength('x', '界'.repeat(141)), 282);
+	assert.equal(postLength('x', 'ok 👍'), 5);
+	// A family emoji is one emoji, however many code points it is made of.
+	assert.equal(postLength('x', '👨‍👩‍👧‍👦'), 2);
+	const issues = lintDraft(
+		{ channel: 'x', body: '界'.repeat(141), sources: [], agentWritten: false },
+		PROMOTION_OFF
+	);
+	assert.deepEqual(codes(issues), ['error:too-long']);
+	// Other channels count characters.
+	assert.equal(postLength('linkedin', '界'.repeat(141)), 141);
+});
+
+test('the source field is one link per line, and a link may hold a space', () => {
+	const form = new FormData();
+	form.set('channel', 'linkedin');
+	form.set('title', 'T');
+	form.set('body', 'Body');
+	form.set(
+		'sources',
+		' https://github.com/kleinbem/kleinbem-site/issues?q=brand studio \r\n\nhttps://huggingface.co/kleinbem\n'
+	);
+	const raw = draftFromForm(form);
+	assert.deepEqual(raw.sources, [
+		'https://github.com/kleinbem/kleinbem-site/issues?q=brand studio',
+		'https://huggingface.co/kleinbem'
+	]);
+	assert.ok(parseDraftContent(raw).ok);
+});
+
+test('the form revision must be a positive whole number', () => {
+	const form = new FormData();
+	assert.equal(revisionFromForm(form), null);
+	for (const [value, expected] of [
+		['3', 3],
+		['0', null],
+		['-1', null],
+		['1.5', null],
+		['abc', null]
+	] as const) {
+		form.set('revision', value);
+		assert.equal(revisionFromForm(form), expected, value);
+	}
+});
+
+test('a request body is cut off at the byte limit', async () => {
+	const post = (body: BodyInit, headers: Record<string, string> = {}) =>
+		new Request('https://studio.invalid/', { method: 'POST', body, headers });
+	assert.equal(await readTextLimited(post('héllo'), 6), 'héllo');
+	// 6 characters, 7 bytes: the limit is in bytes.
+	assert.equal(await readTextLimited(post('héllo!'), 6), null);
+	assert.equal(await readTextLimited(post('x', { 'content-length': '999' }), 6), null);
+	assert.equal(await readTextLimited(new Request('https://studio.invalid/'), 6), '');
+
+	// A stream of unknown length is abandoned once it is over the limit.
+	let pulled = 0;
+	const endless = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			pulled += 1;
+			controller.enqueue(new Uint8Array(1024));
+		}
+	});
+	const streamed = new Request('https://studio.invalid/', {
+		method: 'POST',
+		body: endless,
+		duplex: 'half'
+	} as RequestInit);
+	assert.equal(await readTextLimited(streamed, 4096), null);
+	assert.ok(pulled < 20, `read ${pulled} chunks`);
+});
+
+test('the CV hash covers exactly what the CV builder reads', () => {
+	const builder = readFileSync(
+		new URL('../scripts/build_cv_lib/ssot.py', import.meta.url),
+		'utf8'
+	);
+	const read = /JSON\.stringify\(\{ ([a-z, ]+) \}\)/.exec(builder)?.[1]?.split(', ');
+	assert.ok(read, "could not find the builder's input list");
+	assert.deepEqual([...CV_INPUT_NAMES].sort(), [...read].sort());
+});
+
 // --- storage and use cases ---
 
 test('ensureSchema is safe to run twice', async () => {
@@ -340,18 +470,18 @@ test('approve, then post with a link; the stored draft follows', async () => {
 	assert.ok(filed.ok);
 	const { id } = filed.value.draft;
 
-	const byAgent = await decideDraft(db, 'agent', id, 'approve', LATER);
+	const byAgent = await decide(db, 'agent', id, 'approve', LATER);
 	assert.ok(!byAgent.ok);
 	assert.equal((await getDraft(db, id))?.status, 'draft');
 
-	const approved = await decideDraft(db, 'owner', id, 'approve', LATER);
+	const approved = await decide(db, 'owner', id, 'approve', LATER);
 	assert.ok(approved.ok);
 	assert.equal(approved.value.status, 'approved');
 	assert.equal(approved.value.decidedAt, LATER.toISOString());
 
-	const badUrl = await decideDraft(db, 'owner', id, 'post', LATER, 'javascript:alert(1)');
+	const badUrl = await decide(db, 'owner', id, 'post', LATER, 'javascript:alert(1)');
 	assert.ok(!badUrl.ok);
-	const posted = await decideDraft(db, 'owner', id, 'post', LATER, 'https://www.linkedin.com/posts/x');
+	const posted = await decide(db, 'owner', id, 'post', LATER, 'https://www.linkedin.com/posts/x');
 	assert.ok(posted.ok);
 	assert.equal(posted.value.status, 'posted');
 	assert.equal(posted.value.postedUrl, 'https://www.linkedin.com/posts/x');
@@ -363,12 +493,12 @@ test('an agent draft with an unsourced number cannot be approved until it has a 
 	assert.ok(filed.ok);
 	assert.deepEqual(codes(filed.value.issues), ['error:unsourced-number']);
 	const { id } = filed.value.draft;
-	assert.ok(!(await decideDraft(db, 'owner', id, 'approve', LATER)).ok);
+	assert.ok(!(await decide(db, 'owner', id, 'approve', LATER)).ok);
 
 	const fixed = await editDraft(db, 'agent', id, { ...linkedinPost, origin: '' }, LATER);
 	assert.ok(fixed.ok);
 	assert.deepEqual(codes(fixed.value.issues), []);
-	assert.ok((await decideDraft(db, 'owner', id, 'approve', LATER)).ok);
+	assert.ok((await decide(db, 'owner', id, 'approve', LATER)).ok);
 });
 
 test('editing an approved draft voids the approval, and the agent cannot do it', async () => {
@@ -376,7 +506,7 @@ test('editing an approved draft voids the approval, and the agent cannot do it',
 	const filed = await fileDraft(db, 'agent', linkedinPost, NOW);
 	assert.ok(filed.ok);
 	const { id } = filed.value.draft;
-	assert.ok((await decideDraft(db, 'owner', id, 'approve', NOW)).ok);
+	assert.ok((await decide(db, 'owner', id, 'approve', NOW)).ok);
 
 	const byAgent = await editDraft(db, 'agent', id, { ...linkedinPost, body: 'Sneaky 99.' }, LATER);
 	assert.ok(!byAgent.ok);
@@ -387,6 +517,132 @@ test('editing an approved draft voids the approval, and the agent cannot do it',
 	assert.equal(byOwner.value.draft.status, 'draft');
 	assert.equal(byOwner.value.draft.decidedAt, null);
 	assert.ok(!(await editDraft(db, 'owner', 999, linkedinPost, LATER)).ok);
+});
+
+test('two callers filing the same origin and channel at once get one draft', async () => {
+	const db = await memoryDatabase();
+	const [a, b] = await Promise.all([
+		fileDraft(db, 'agent', linkedinPost, NOW),
+		fileDraft(db, 'agent', linkedinPost, NOW)
+	]);
+	assert.ok(a.ok && b.ok);
+	assert.equal(a.value.draft.id, b.value.draft.id);
+	assert.deepEqual([a.value.created, b.value.created].sort(), [false, true]);
+	assert.equal((await listDrafts(db)).length, 1);
+
+	// Drafts without an origin are never merged.
+	const adHoc = { ...linkedinPost, origin: '' };
+	const [c, d] = await Promise.all([
+		fileDraft(db, 'owner', adHoc, NOW),
+		fileDraft(db, 'owner', adHoc, NOW)
+	]);
+	assert.ok(c.ok && d.ok);
+	assert.notEqual(c.value.draft.id, d.value.draft.id);
+});
+
+test('an approval lands only on the revision the owner looked at', async () => {
+	const db = await memoryDatabase();
+	const filed = await fileDraft(db, 'agent', linkedinPost, NOW);
+	assert.ok(filed.ok);
+	const { id, revision } = filed.value.draft;
+
+	// The agent rewrites the text after the owner opened the page.
+	const rewritten = await editDraft(db, 'agent', id, { ...linkedinPost, body: 'Now 19/50.' }, LATER);
+	assert.ok(rewritten.ok);
+	assert.equal(rewritten.value.draft.revision, revision + 1);
+
+	const stale = await decideDraft(db, 'owner', id, 'approve', LATER, { revision });
+	assert.ok(!stale.ok);
+	assert.match(stale.error, /changed since it was read/);
+	assert.equal((await getDraft(db, id))?.status, 'draft');
+
+	const fresh = await decideDraft(db, 'owner', id, 'approve', LATER, { revision: revision + 1 });
+	assert.ok(fresh.ok);
+	assert.equal(fresh.value.revision, revision + 2);
+});
+
+test('an edit based on an old revision is refused and changes nothing', async () => {
+	const db = await memoryDatabase();
+	const filed = await fileDraft(db, 'owner', { ...linkedinPost, origin: '' }, NOW);
+	assert.ok(filed.ok);
+	const { id, revision } = filed.value.draft;
+	assert.ok((await decide(db, 'owner', id, 'approve', NOW)).ok);
+
+	// The agent read the draft before it was approved.
+	const late = await editDraft(db, 'agent', id, { ...linkedinPost, body: 'Late 7.' }, LATER, revision);
+	assert.ok(!late.ok);
+	assert.match(late.error, /changed since it was read/);
+	const stored = await getDraft(db, id);
+	assert.equal(stored?.body, linkedinPost.body);
+	assert.equal(stored?.status, 'approved');
+});
+
+test('an edit cannot move a draft onto an origin and channel another draft holds', async () => {
+	const db = await memoryDatabase();
+	const first = await fileDraft(db, 'agent', linkedinPost, NOW);
+	const second = await fileDraft(db, 'agent', { ...linkedinPost, channel: 'discord' }, NOW);
+	assert.ok(first.ok && second.ok);
+	const moved = await editDraft(db, 'agent', second.value.draft.id, linkedinPost, LATER);
+	assert.ok(!moved.ok);
+	assert.match(moved.error, /already covers/);
+});
+
+test('once an agent has written the text, its numbers need a source', async () => {
+	const db = await memoryDatabase();
+	const filed = await fileDraft(
+		db,
+		'owner',
+		{ ...linkedinPost, body: 'A launch note.', sources: [], origin: '' },
+		NOW
+	);
+	assert.ok(filed.ok);
+	const { id } = filed.value.draft;
+	assert.equal(filed.value.draft.agentWritten, false);
+
+	const byAgent = await editDraft(
+		db,
+		'agent',
+		id,
+		{ ...linkedinPost, body: 'Performance improved by 99 percent.', sources: [], origin: '' },
+		LATER
+	);
+	assert.ok(byAgent.ok);
+	assert.equal(byAgent.value.draft.createdBy, 'owner');
+	assert.equal(byAgent.value.draft.agentWritten, true);
+	assert.deepEqual(codes(byAgent.value.issues), ['error:unsourced-number']);
+	assert.ok(!(await decide(db, 'owner', id, 'approve', LATER)).ok);
+
+	// A later owner edit does not wash that out.
+	const byOwner = await editDraft(
+		db,
+		'owner',
+		id,
+		{ ...linkedinPost, body: 'Performance improved by 98 percent.', sources: [], origin: '' },
+		LATER
+	);
+	assert.ok(byOwner.ok);
+	assert.equal(byOwner.value.draft.agentWritten, true);
+	assert.ok(!(await decide(db, 'owner', id, 'approve', LATER)).ok);
+});
+
+test('the open list still shows an old draft behind 200 newer posted ones', async () => {
+	const db = await memoryDatabase();
+	const open = await fileDraft(db, 'owner', { ...linkedinPost, origin: '' }, NOW);
+	assert.ok(open.ok);
+	for (let index = 0; index < 205; index += 1) {
+		await db.run(
+			`INSERT INTO drafts (channel, title, body, sources, origin, status, created_by, created_at, updated_at)
+			 VALUES ('x', ?, 'b', '[]', '', 'posted', 'owner', ?, ?)`,
+			[`posted ${index}`, NOW.toISOString(), NOW.toISOString()]
+		);
+	}
+	const listed = await listDrafts(db, { statuses: ['draft', 'approved'] });
+	assert.deepEqual(
+		listed.map((draft) => draft.id),
+		[open.value.draft.id]
+	);
+	assert.equal((await listDrafts(db, { statuses: ['posted'] })).length, 200);
+	assert.deepEqual(await listDrafts(db, { statuses: [] }), []);
 });
 
 test('a checklist entry is todo, then done, then stale when the copy changes', async () => {
@@ -460,6 +716,19 @@ test('parseSyncReport accepts the script output and rejects anything else', () =
 	}
 });
 
+test('a report with one finding per Hugging Face repo is accepted', () => {
+	const findings = Array.from({ length: 450 }, (_, index) => ({
+		status: 'ok',
+		message: `model:kleinbem/repo-${index} already links kleinbem.dev`
+	}));
+	const parsed = parseSyncReport({
+		...report,
+		platforms: [{ id: 'huggingface', status: 'ok', findings }]
+	});
+	assert.ok(parsed.ok);
+	assert.equal(parsed.value.platforms[0]?.findings.length, 450);
+});
+
 test('the newest sync report wins', async () => {
 	const db = await memoryDatabase();
 	assert.equal(await latestSyncReport(db), null);
@@ -490,8 +759,8 @@ test('the overview queues undecided and approved drafts, oldest first, and flags
 	const second = await fileDraft(db, 'owner', { ...linkedinPost, channel: 'x', origin: '' }, NOW);
 	const third = await fileDraft(db, 'owner', { ...linkedinPost, channel: 'discord', origin: '' }, NOW);
 	assert.ok(first.ok && second.ok && third.ok);
-	await decideDraft(db, 'owner', second.value.draft.id, 'approve', LATER);
-	await decideDraft(db, 'owner', third.value.draft.id, 'reject', LATER);
+	await decide(db, 'owner', second.value.draft.id, 'approve', LATER);
+	await decide(db, 'owner', third.value.draft.id, 'reject', LATER);
 
 	const state = await overview(db);
 	assert.deepEqual(

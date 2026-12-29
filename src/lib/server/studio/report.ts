@@ -23,7 +23,9 @@ export type SyncReport = {
 
 const SUPPORTED_SCHEMA = 1;
 const MAX_PLATFORMS = 50;
-const MAX_FINDINGS = 200;
+// The sync writes one finding per Hugging Face repo, so this has to be
+// roomy. The request body limit is what bounds a report.
+const MAX_FINDINGS = 5000;
 const MAX_MESSAGE = 2000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

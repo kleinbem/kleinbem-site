@@ -27,7 +27,12 @@ export type DraftContent = {
 export type Draft = DraftContent & {
 	readonly id: number;
 	readonly status: DraftStatus;
+	// Goes up with every write. A write names the revision it was based on, so
+	// nobody approves or overwrites text they have not seen.
+	readonly revision: number;
 	readonly createdBy: Actor;
+	// True once an agent has written any of the text, whoever created the draft.
+	readonly agentWritten: boolean;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 	readonly decidedAt: string | null;
@@ -61,7 +66,9 @@ const SOURCE_HOSTS = new Set(['github.com', 'huggingface.co', 'www.kleinbem.dev'
 const SITE_HOSTS = new Set(['www.kleinbem.dev', 'kleinbem.dev']);
 
 const URL_PATTERN = /https?:\/\/[^\s<>()]+/g;
-const PHONE_PATTERN = /\+\d[\d\s().-]{7,}\d/;
+// A guard, not a guarantee: international (+353 ...) and national (021 ...)
+// forms. Benchmark figures such as "+28%" or "18/50" do not match.
+const PHONE_PATTERN = /\+\d[\d\s().-]{7,}\d|(?<![\w.])\(?0\d{1,4}\)?[\s-]\d{3,}[\s-]?\d{3,}\b/;
 const GAP_PATTERN = /\[GAP\b[^\]]*\]/g;
 const CHANGING_COUNT_PATTERN =
 	/\b\d[\d,.]*\+?\s*(?:stars?|pull requests|PRs|downloads|followers|commits|contributors)\b/i;
@@ -132,8 +139,8 @@ export function parseDraftContent(raw: unknown): Result<DraftContent> {
 		if (!sources.includes(source.trim())) sources.push(source.trim());
 	}
 
-	// Private contact data never reaches the database.
-	if (PHONE_PATTERN.test(`${title.value}\n${body.value}`)) {
+	// Private contact data never reaches the database, in any stored field.
+	if (PHONE_PATTERN.test([title.value, body.value, origin.value, ...sources].join('\n'))) {
 		return fail('draft looks like it contains a phone number');
 	}
 	return ok({
@@ -154,13 +161,39 @@ export function splitPosts(channel: Channel, body: string): string[] {
 		.filter((post) => post !== '');
 }
 
+// X counts Latin text as 1 per character and most other scripts as 2; an
+// emoji is 2 however many code points it has. Ranges are those of X's
+// published counting rules (twitter-text configuration v3).
+const X_SINGLE_WEIGHT: readonly (readonly [number, number])[] = [
+	[0, 4351],
+	[8192, 8205],
+	[8208, 8223],
+	[8242, 8247]
+];
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function xWeightedLength(text: string): number {
+	let total = 0;
+	for (const { segment } of graphemes.segment(text.normalize('NFC'))) {
+		if (/\p{Extended_Pictographic}/u.test(segment)) {
+			total += 2;
+			continue;
+		}
+		for (const char of segment) {
+			const code = char.codePointAt(0) ?? 0;
+			total += X_SINGLE_WEIGHT.some(([from, to]) => code >= from && code <= to) ? 1 : 2;
+		}
+	}
+	return total;
+}
+
 export function postLength(channel: Channel, post: string): number {
-	const counted = channel === 'x' ? post.replace(URL_PATTERN, 'x'.repeat(X_URL_LENGTH)) : post;
-	return [...counted].length;
+	if (channel !== 'x') return [...post].length;
+	return xWeightedLength(post.replace(URL_PATTERN, 'x'.repeat(X_URL_LENGTH)));
 }
 
 export function lintDraft(
-	draft: Pick<Draft, 'channel' | 'body' | 'sources' | 'createdBy'>,
+	draft: Pick<Draft, 'channel' | 'body' | 'sources' | 'agentWritten'>,
 	options: LintOptions
 ): LintIssue[] {
 	const issues: LintIssue[] = [];
@@ -193,8 +226,8 @@ export function lintDraft(
 	if (/\d/.test(prose) && draft.sources.length === 0) {
 		issues.push({
 			code: 'unsourced-number',
-			// The agent must prove its numbers; the owner is only reminded.
-			severity: draft.createdBy === 'agent' ? 'error' : 'warning',
+			// An agent must prove its numbers; the owner is only reminded.
+			severity: draft.agentWritten ? 'error' : 'warning',
 			message: 'The text has numbers but no source link to check them against'
 		});
 	}

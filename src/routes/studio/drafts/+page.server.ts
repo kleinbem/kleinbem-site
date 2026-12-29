@@ -22,23 +22,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const requested = url.searchParams.get('view');
 	const view: View = isView(requested) ? requested : 'open';
 	const statuses: readonly DraftStatus[] = VIEWS[view];
-	const [drafts, settings] = await Promise.all([listDrafts(db), loadSettings(db)]);
+	const [drafts, settings] = await Promise.all([listDrafts(db, { statuses }), loadSettings(db)]);
 	return {
 		view,
 		views: Object.keys(VIEWS),
 		channels: Object.entries(CHANNELS).map(([id, channel]) => ({ id, label: channel.label })),
-		drafts: drafts
-			.filter((draft) => statuses.includes(draft.status))
-			.map((draft) => ({
-				id: draft.id,
-				channel: draft.channel,
-				title: draft.title,
-				status: draft.status,
-				createdBy: draft.createdBy,
-				origin: draft.origin,
-				updatedAt: draft.updatedAt,
-				errors: lintDraft(draft, settings).filter((issue) => issue.severity === 'error').length
-			}))
+		drafts: drafts.map((draft) => ({
+			id: draft.id,
+			channel: draft.channel,
+			title: draft.title,
+			status: draft.status,
+			createdBy: draft.createdBy,
+			origin: draft.origin,
+			updatedAt: draft.updatedAt,
+			errors: lintDraft(draft, settings).filter((issue) => issue.severity === 'error').length
+		}))
 	};
 };
 

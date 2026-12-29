@@ -68,10 +68,15 @@ export const STUDIO_TOOLS: readonly McpTool[] = [
 	},
 	{
 		name: 'studio_update_draft',
-		description: 'Replace the content of a draft that has not been decided on yet.',
+		description:
+			'Replace the content of a draft that has not been decided on yet. Pass the revision you read: the edit is refused if the draft changed since.',
 		inputSchema: {
 			type: 'object',
-			properties: { id: { type: 'integer' }, ...draftProperties },
+			properties: {
+				id: { type: 'integer' },
+				revision: { type: 'integer', description: 'The draft revision this edit is based on.' },
+				...draftProperties
+			},
 			required: ['id', 'channel', 'title', 'body'],
 			additionalProperties: false
 		}
@@ -105,6 +110,7 @@ function summary(draft: Draft) {
 		channel: draft.channel,
 		title: draft.title,
 		status: draft.status,
+		revision: draft.revision,
 		origin: draft.origin,
 		createdBy: draft.createdBy,
 		updatedAt: draft.updatedAt
@@ -143,7 +149,10 @@ export async function callStudioTool(
 		case 'studio_list_drafts': {
 			if (args.status !== undefined && !isDraftStatus(args.status)) return error('unknown status');
 			if (args.channel !== undefined && !isChannel(args.channel)) return error('unknown channel');
-			const drafts = await listDrafts(db, { status: args.status, channel: args.channel });
+			const drafts = await listDrafts(db, {
+				statuses: args.status === undefined ? undefined : [args.status],
+				channel: args.channel
+			});
 			return { data: { drafts: drafts.map(summary) } };
 		}
 		case 'studio_get_draft': {
@@ -157,7 +166,10 @@ export async function callStudioTool(
 		}
 		case 'studio_update_draft': {
 			if (typeof args.id !== 'number') return error('id must be a number');
-			const edited = await editDraft(db, actor, args.id, args, now);
+			if (args.revision !== undefined && typeof args.revision !== 'number') {
+				return error('revision must be a number');
+			}
+			const edited = await editDraft(db, actor, args.id, args, now, args.revision);
 			return edited.ok ? { data: edited.value } : error(edited.error);
 		}
 		case 'studio_report_cv_build': {

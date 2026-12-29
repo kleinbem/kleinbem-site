@@ -75,12 +75,11 @@ export async function saveSettings(db: SqlDatabase, settings: StudioSettings): P
 }
 
 export async function overview(db: SqlDatabase): Promise<StudioOverview> {
-	const [sync, marks, counts, open, approved, lastBuild, settings, ssotHash] = await Promise.all([
+	const [sync, marks, counts, queue, lastBuild, settings, ssotHash] = await Promise.all([
 		latestSyncReport(db),
 		checklistMarks(db),
 		draftCounts(db),
-		listDrafts(db, { status: 'draft' }),
-		listDrafts(db, { status: 'approved' }),
+		listDrafts(db, { statuses: ['draft', 'approved'] }),
 		latestCvBuild(db),
 		loadSettings(db),
 		cvSsotHash()
@@ -89,7 +88,7 @@ export async function overview(db: SqlDatabase): Promise<StudioOverview> {
 		sync,
 		checklist: await checklistEntries(marks),
 		draftCounts: counts,
-		queue: [...open, ...approved].sort((a, b) => a.id - b.id),
+		queue: queue.toSorted((a, b) => a.id - b.id),
 		cv: { ssotHash, lastBuild, stale: lastBuild?.ssotHash !== ssotHash },
 		settings
 	};
@@ -102,6 +101,8 @@ export type FiledDraft = {
 	readonly issues: readonly LintIssue[];
 };
 
+const CHANGED = 'the draft changed since it was read: read it again';
+
 // Filing twice for the same origin and channel returns the first draft, so a
 // routine that runs again does not fill the queue with copies.
 export async function fileDraft(
@@ -113,51 +114,65 @@ export async function fileDraft(
 	const content = parseDraftContent(raw);
 	if (!content.ok) return content;
 	const settings = await loadSettings(db);
-	if (content.value.origin !== '') {
-		const existing = await findDraftByOrigin(db, content.value.origin, content.value.channel);
-		if (existing) {
-			return ok({ draft: existing, created: false, issues: lintDraft(existing, settings) });
-		}
-	}
-	const draft = await insertDraft(db, content.value, actor, now);
-	return ok({ draft, created: true, issues: lintDraft(draft, settings) });
+	const { origin, channel } = content.value;
+	const filed = (draft: Draft, created: boolean) =>
+		ok({ draft, created, issues: lintDraft(draft, settings) });
+
+	const existing = origin === '' ? null : await findDraftByOrigin(db, origin, channel);
+	if (existing) return filed(existing, false);
+	const inserted = await insertDraft(db, content.value, actor, now);
+	if (inserted) return filed(inserted, true);
+	// Another caller filed the same origin and channel in between.
+	const winner = await findDraftByOrigin(db, origin, channel);
+	return winner ? filed(winner, false) : fail('the draft could not be filed');
 }
 
+// `basedOn` is the revision the caller read. Without it the edit is based on
+// whatever is stored now; either way it only lands if nothing changed since.
 export async function editDraft(
 	db: SqlDatabase,
 	actor: Actor,
 	id: number,
 	raw: unknown,
-	now: Date
+	now: Date,
+	basedOn?: number
 ): Promise<Result<FiledDraft>> {
 	const current = await getDraft(db, id);
 	if (!current) return fail(`no draft ${id}`);
+	if (basedOn !== undefined && basedOn !== current.revision) return fail(CHANGED);
 	if (!canEdit(current.status, actor)) {
 		return fail(`a ${current.status} draft cannot be edited by the ${actor}`);
 	}
 	const content = parseDraftContent(raw);
 	if (!content.ok) return content;
-	await updateDraftContent(db, id, content.value, now);
-	const draft = await getDraft(db, id);
-	if (!draft) return fail(`draft ${id} disappeared`);
+	const { origin, channel } = content.value;
+	if (origin !== '') {
+		const other = await findDraftByOrigin(db, origin, channel);
+		if (other && other.id !== id) {
+			return fail(`draft ${other.id} already covers ${origin} on ${channel}`);
+		}
+	}
+	const draft = await updateDraftContent(db, current, content.value, actor, now);
+	if (!draft) return fail(CHANGED);
 	return ok({ draft, created: false, issues: lintDraft(draft, await loadSettings(db)) });
 }
 
+// The decision applies to the revision the owner looked at, and to no other.
 export async function decideDraft(
 	db: SqlDatabase,
 	actor: Actor,
 	id: number,
 	action: DraftAction,
 	now: Date,
-	rawPostedUrl?: unknown
+	seen: { readonly revision: number; readonly postedUrl?: unknown }
 ): Promise<Result<Draft>> {
 	const current = await getDraft(db, id);
 	if (!current) return fail(`no draft ${id}`);
+	if (seen.revision !== current.revision) return fail(CHANGED);
 	const status = nextStatus(current, action, actor, lintDraft(current, await loadSettings(db)));
 	if (!status.ok) return status;
-	const postedUrl = action === 'post' ? parsePostedUrl(rawPostedUrl) : ok(null);
+	const postedUrl = action === 'post' ? parsePostedUrl(seen.postedUrl) : ok(null);
 	if (!postedUrl.ok) return postedUrl;
-	await setDraftStatus(db, id, status.value, postedUrl.value, now);
-	const draft = await getDraft(db, id);
-	return draft ? ok(draft) : fail(`draft ${id} disappeared`);
+	const draft = await setDraftStatus(db, current, status.value, postedUrl.value, now);
+	return draft ? ok(draft) : fail(CHANGED);
 }

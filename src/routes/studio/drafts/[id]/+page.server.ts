@@ -11,7 +11,7 @@ import {
 import { ownerStudio } from '#lib/server/studio/locals.js';
 import { decideDraft, editDraft, loadSettings } from '#lib/server/studio/service.js';
 import { getDraft } from '#lib/server/studio/store.js';
-import { draftFromForm, typedValues } from '../form.js';
+import { draftFromForm, revisionFromForm, typedValues } from '../form.js';
 
 function draftId(param: string): number {
 	if (!/^[1-9]\d{0,8}$/.test(param)) error(404, 'Not found');
@@ -36,25 +36,36 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	};
 };
 
+const STALE_FORM = 'This page is out of date. Reload it and look at the draft again.';
+
+// Every form carries the revision that was on screen, so a decision or an
+// edit never lands on text the owner has not seen.
 async function decide(event: RequestEvent, action: DraftAction) {
 	const { db } = ownerStudio(event.locals);
-	const postedUrl = action === 'post' ? (await event.request.formData()).get('postedUrl') : null;
-	const decided = await decideDraft(
-		db,
-		'owner',
-		draftId(event.params.id),
-		action,
-		new Date(),
-		postedUrl
-	);
-	return decided.ok ? { done: action } : fail(400, { error: decided.error });
+	const form = await event.request.formData();
+	const revision = revisionFromForm(form);
+	if (revision === null) return fail(400, { error: STALE_FORM });
+	const decided = await decideDraft(db, 'owner', draftId(event.params.id), action, new Date(), {
+		revision,
+		postedUrl: form.get('postedUrl')
+	});
+	return decided.ok ? { done: action } : fail(409, { error: decided.error });
 }
 
 export const actions: Actions = {
 	save: async ({ request, locals, params }) => {
 		const { db } = ownerStudio(locals);
 		const form = await request.formData();
-		const edited = await editDraft(db, 'owner', draftId(params.id), draftFromForm(form), new Date());
+		const revision = revisionFromForm(form);
+		if (revision === null) return fail(400, { error: STALE_FORM, values: typedValues(form) });
+		const edited = await editDraft(
+			db,
+			'owner',
+			draftId(params.id),
+			draftFromForm(form),
+			new Date(),
+			revision
+		);
 		if (!edited.ok) return fail(400, { error: edited.error, values: typedValues(form) });
 		return { done: 'save' };
 	},
