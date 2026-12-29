@@ -4,7 +4,7 @@
   import { browser } from "$app/env";
   import { page } from "$app/state";
 
-  type SessionUser = { name: string | null; email: string | null };
+  type SessionUser = { name: string | null; email: string | null; studio?: boolean };
 
   let user: SessionUser | null = $state(null);
   let pending = $state(true);
@@ -77,6 +77,9 @@
     </button>
     {#if open}
       <div class={menuClass}>
+        {#if user.studio}
+          <a class={itemClass} href="/studio" onclick={() => (open = false)}>Brand Studio</a>
+        {/if}
         <button class={itemClass} disabled={busy} onclick={logout}>Sign out</button>
       </div>
     {/if}

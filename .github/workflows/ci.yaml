@@ -21,6 +21,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sync_needed: ${{ steps.sync-filter.outputs.needed }}
+    env:
+      # cloudflare.config.ts binds Brand Studio's database and token only when
+      # these say they exist (nix/infra cloudflare-studio.tf). Read at build time.
+      STUDIO_D1_DATABASE_ID: ${{ vars.STUDIO_D1_DATABASE_ID }}
+      STUDIO_AGENT_TOKEN_SET: ${{ secrets.STUDIO_AGENT_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,12 +52,15 @@ jobs:
           AUTHENTIK_CLIENT_SECRET: ${{ secrets.AUTHENTIK_CLIENT_SECRET }}
           AUTH_SESSION_SECRET: ${{ secrets.AUTH_SESSION_SECRET }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          STUDIO_AGENT_TOKEN: ${{ secrets.STUDIO_AGENT_TOKEN }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
           # No RESEND_API_KEY yet, so the contact form stays hidden. Adding it
           # here, to the repo secrets and to cloudflare.config.ts shows the form.
           node -e '
             const keys = ["AUTHENTIK_CLIENT_SECRET", "AUTH_SESSION_SECRET", "TURNSTILE_SECRET_KEY"];
+            // Declared as a binding only when set (STUDIO_AGENT_TOKEN_SET above).
+            if (process.env.STUDIO_AGENT_TOKEN) keys.push("STUDIO_AGENT_TOKEN");
             const values = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
             require("node:fs").writeFileSync(process.argv[1], JSON.stringify(values), { mode: 0o600 });
           ' "$secrets"
@@ -90,3 +98,4 @@ jobs:
       HF_CARDS_TOKEN: ${{ secrets.HF_CARDS_TOKEN }}
       DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
       NTFY_ALERT_TOPIC: ${{ secrets.NTFY_ALERT_TOPIC }}
+      STUDIO_AGENT_TOKEN: ${{ secrets.STUDIO_AGENT_TOKEN }}

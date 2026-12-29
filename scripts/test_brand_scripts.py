@@ -12,6 +12,7 @@ import unittest
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
@@ -150,6 +151,94 @@ class SyncProfilesTests(unittest.TestCase):
             payload["platforms"][0]["findings"][1],
             {"status": "manual", "message": "bio missing"},
         )
+        self.assertEqual([p["omitted"] for p in payload["platforms"]], [0, 0])
+
+    def test_a_large_report_fits_the_endpoint_and_keeps_what_matters(self) -> None:
+        platform, status = sync_profiles.Platform, sync_profiles.Status
+        findings = [
+            sync_profiles.Finding(
+                platform.HUGGING_FACE,
+                status.OK,
+                f"model:kleinbem/repo-{index} already links the engineering blog " * 2,
+            )
+            for index in range(4700)
+        ]
+        findings[17] = sync_profiles.Finding(
+            platform.HUGGING_FACE, status.DRIFT, "model:kleinbem/a lacks the link"
+        )
+        findings[4000] = sync_profiles.Finding(
+            platform.HUGGING_FACE, status.ERROR, "model:kleinbem/b: HTTP 500"
+        )
+        findings.append(
+            sync_profiles.Finding(platform.GITHUB, status.OK, "fields match")
+        )
+
+        text = sync_profiles.render_report(
+            findings,
+            overall="error",
+            applied=False,
+            generated_at=datetime(2026, 12, 29, 9, 0, tzinfo=UTC),
+            run_url=None,
+        )
+        self.assertLessEqual(len(text.encode("utf-8")), sync_profiles.MAX_REPORT_BYTES)
+        hf, github = json.loads(text)["platforms"]
+        self.assertEqual((hf["id"], hf["status"]), ("huggingface", "error"))
+        self.assertEqual(hf["omitted"] + len(hf["findings"]), 4700)
+        self.assertGreater(hf["omitted"], 0)
+        # The two that need attention survive, in the order they were found.
+        self.assertEqual(
+            [f["message"] for f in hf["findings"] if f["status"] != "ok"],
+            ["model:kleinbem/a lacks the link", "model:kleinbem/b: HTTP 500"],
+        )
+        self.assertEqual((github["omitted"], len(github["findings"])), (0, 1))
+
+    def test_one_huge_message_does_not_cost_the_other_findings(self) -> None:
+        platform, status = sync_profiles.Platform, sync_profiles.Status
+        findings = [
+            sync_profiles.Finding(platform.GITHUB, status.ERROR, "x" * 300_000),
+            sync_profiles.Finding(platform.GITHUB, status.DRIFT, "bio differs"),
+            sync_profiles.Finding(platform.DEVTO, status.MANUAL, "bio missing"),
+        ]
+        text = sync_profiles.render_report(
+            findings,
+            overall="error",
+            applied=False,
+            generated_at=datetime(2026, 12, 29, 9, 0, tzinfo=UTC),
+            run_url=None,
+        )
+        github, devto = json.loads(text)["platforms"]
+        self.assertEqual((github["omitted"], devto["omitted"]), (0, 0))
+        self.assertEqual(len(github["findings"][0]["message"]), 2000)
+        self.assertEqual(github["findings"][1]["message"], "bio differs")
+
+    def test_a_report_shrinks_to_statuses_before_it_gives_up(self) -> None:
+        platform, status = sync_profiles.Platform, sync_profiles.Status
+        findings = [
+            sync_profiles.Finding(platform.GITHUB, status.DRIFT, "x" * 400)
+            for _ in range(3)
+        ]
+        when = datetime(2026, 12, 29, 9, 0, tzinfo=UTC)
+        text = sync_profiles.render_report(
+            findings,
+            overall="drift",
+            applied=False,
+            generated_at=when,
+            run_url=None,
+            max_bytes=400,
+        )
+        (github,) = json.loads(text)["platforms"]
+        self.assertEqual(
+            (github["status"], github["omitted"], github["findings"]), ("drift", 3, [])
+        )
+        with self.assertRaisesRegex(ValueError, "does not fit in 50 bytes"):
+            sync_profiles.render_report(
+                findings,
+                overall="drift",
+                applied=False,
+                generated_at=when,
+                run_url=None,
+                max_bytes=50,
+            )
 
     def test_worst_status_orders_error_over_drift_over_manual(self) -> None:
         status = sync_profiles.Status
@@ -212,6 +301,28 @@ class SyncProfilesTests(unittest.TestCase):
             payload = json.loads(target.read_text(encoding="utf-8"))
         self.assertEqual(payload["overall"], "drift")
         self.assertEqual(payload["platforms"], [])
+
+    def test_json_report_that_cannot_be_written_is_a_reported_error(self) -> None:
+        clean = sync_profiles.SyncResult()
+        network_steps = (
+            "sync_github",
+            "sync_huggingface_cards",
+            "check_profile_readmes",
+            "check_public_web_profiles",
+        )
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory() as tmp:
+            for name in network_steps:
+                stack.enter_context(
+                    mock.patch.object(sync_profiles, name, return_value=clean)
+                )
+            stack.enter_context(contextlib.redirect_stdout(out))
+            # A file where a directory is needed: the write must fail.
+            blocker = Path(tmp) / "file"
+            blocker.write_text("", encoding="utf-8")
+            code = sync_profiles.main(["--json-report", str(blocker / "report.json")])
+        self.assertEqual(code, 1)
+        self.assertIn("[report] ERROR: cannot write", out.getvalue())
 
     def test_actions_run_url_needs_all_three_variables(self) -> None:
         env = {

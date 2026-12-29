@@ -15,6 +15,7 @@ import {
 	safeRedirectPath,
 	siteOrigin
 } from '#lib/server/auth.js';
+import { isStaff } from '#lib/server/studio/access.js';
 
 export const prerender = false;
 
@@ -88,6 +89,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		name?: string;
 		preferred_username?: string;
 		nonce?: string;
+		groups?: unknown;
 	};
 	try {
 		// Per request: workerd doesn't let one request await another's fetch, and
@@ -108,7 +110,10 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 	const sessionJwt = await new SignJWT({
 		sub: claims.sub,
 		email: claims.email ?? null,
-		name: claims.name ?? claims.preferred_username ?? null
+		name: claims.name ?? claims.preferred_username ?? null,
+		// Opens /studio (src/lib/server/studio/access.ts). Fixed at sign-in:
+		// leaving the group takes effect when the session ends.
+		staff: isStaff(claims.groups)
 	})
 		.setProtectedHeader({ alg: 'HS256' })
 		.setIssuedAt()

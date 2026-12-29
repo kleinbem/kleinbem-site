@@ -1,4 +1,5 @@
-// Pure stateless MCP JSON-RPC 2.0 dispatcher for /api/mcp.
+// Stateless MCP JSON-RPC 2.0 dispatcher: the public tools of /api/mcp, and the
+// protocol half that /api/studio/mcp reuses with its own tools.
 // Kept free of SvelteKit/Vite runtime imports so node --test runs directly against it
 // (which also requires the .ts extension below for Node's --experimental-strip-types).
 import { SITE_ORIGIN } from '#lib/data/site.ts';
@@ -28,6 +29,21 @@ export type McpDataProvider = {
 	getLinks: () => unknown;
 	getPosts: () => McpBlogPostSummary[];
 	getPost: (slug: string) => McpBlogPostSummary | undefined;
+};
+
+export type McpTool = {
+	readonly name: string;
+	readonly description: string;
+	readonly inputSchema: object;
+};
+
+export type McpToolResult = { readonly data: unknown; readonly isError?: boolean };
+
+export type McpServer = {
+	readonly info: { readonly name: string; readonly version: string };
+	readonly tools: readonly McpTool[];
+	// Only called with the name of a listed tool.
+	call(name: string, args: Record<string, unknown>): McpToolResult | Promise<McpToolResult>;
 };
 
 export type McpDispatchOutcome =
@@ -93,7 +109,7 @@ function callTool(
 	name: string,
 	args: Record<string, unknown>,
 	deps: McpDataProvider
-): { data: unknown; isError?: boolean } {
+): McpToolResult {
 	switch (name) {
 		case 'get_profile':
 			return { data: deps.getProfile() };
@@ -136,7 +152,18 @@ function callTool(
 	}
 }
 
-export function handleMcpRequest(msg: unknown, deps: McpDataProvider): McpDispatchOutcome {
+export function handleMcpRequest(
+	msg: unknown,
+	deps: McpDataProvider
+): Promise<McpDispatchOutcome> {
+	return dispatchMcp(msg, {
+		info: SERVER_INFO,
+		tools: MCP_TOOLS,
+		call: (name, args) => callTool(name, args, deps)
+	});
+}
+
+export async function dispatchMcp(msg: unknown, server: McpServer): Promise<McpDispatchOutcome> {
 	if (!isJsonRpcRequest(msg)) {
 		return { kind: 'error', id: null, code: -32600, message: 'Invalid Request', status: 400 };
 	}
@@ -159,16 +186,16 @@ export function handleMcpRequest(msg: unknown, deps: McpDataProvider): McpDispat
 				result: {
 					protocolVersion: PROTOCOL_VERSION,
 					capabilities: { tools: {} },
-					serverInfo: SERVER_INFO
+					serverInfo: server.info
 				}
 			};
 		case 'ping':
 			return { kind: 'result', id, result: {} };
 		case 'tools/list':
-			return { kind: 'result', id, result: { tools: MCP_TOOLS } };
+			return { kind: 'result', id, result: { tools: server.tools } };
 		case 'tools/call': {
 			const toolName = typeof params?.name === 'string' ? params.name : undefined;
-			const tool = MCP_TOOLS.find((t) => t.name === toolName);
+			const tool = server.tools.find((t) => t.name === toolName);
 			if (!tool) {
 				return { kind: 'error', id, code: -32602, message: `Unknown tool: ${toolName}`, status: 200 };
 			}
@@ -176,7 +203,7 @@ export function handleMcpRequest(msg: unknown, deps: McpDataProvider): McpDispat
 				params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
 					? (params.arguments as Record<string, unknown>)
 					: {};
-			const { data, isError } = callTool(tool.name, args, deps);
+			const { data, isError } = await server.call(tool.name, args);
 			return {
 				kind: 'result',
 				id,
@@ -190,3 +217,21 @@ export function handleMcpRequest(msg: unknown, deps: McpDataProvider): McpDispat
 			return { kind: 'error', id, code: -32601, message: `Method not found: ${method}`, status: 200 };
 	}
 }
+
+// The HTTP side of one dispatch: a bare 202 for notifications, JSON otherwise.
+export function mcpResponse(outcome: McpDispatchOutcome, headers: HeadersInit = {}): Response {
+	if (outcome.kind === 'notification') return new Response(null, { status: 202, headers });
+	if (outcome.kind === 'error') {
+		return Response.json(
+			{ jsonrpc: '2.0', id: outcome.id, error: { code: outcome.code, message: outcome.message } },
+			{ status: outcome.status, headers }
+		);
+	}
+	return Response.json({ jsonrpc: '2.0', id: outcome.id, result: outcome.result }, { headers });
+}
+
+export const MCP_PARSE_ERROR = {
+	jsonrpc: '2.0',
+	id: null,
+	error: { code: -32700, message: 'Parse error' }
+} as const;
