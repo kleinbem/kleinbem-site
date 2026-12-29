@@ -12,6 +12,8 @@ export type SyncPlatform = {
 	readonly id: string;
 	readonly status: FindingStatus;
 	readonly findings: readonly SyncFinding[];
+	// Findings the sync left out to keep the report small, mildest first.
+	readonly omitted: number;
 };
 export type SyncReport = {
 	readonly generatedAt: string;
@@ -21,10 +23,21 @@ export type SyncReport = {
 	readonly platforms: readonly SyncPlatform[];
 };
 
+// What the dashboard shows for a platform: "ok" lines would only add noise.
+export function syncNotes(platform: SyncPlatform): string[] {
+	const notes = platform.findings
+		.filter((finding) => finding.status !== 'ok' && finding.status !== 'skipped')
+		.map((finding) => finding.message);
+	if (platform.omitted > 0) notes.push(`${platform.omitted} milder lines are only in the run log.`);
+	return notes;
+}
+
 const SUPPORTED_SCHEMA = 1;
 const MAX_PLATFORMS = 50;
-// The sync writes one finding per Hugging Face repo, so this has to be
-// roomy. The request body limit is what bounds a report.
+// The sync keeps its report under MAX_REPORT_BYTES (sync_profiles_lib/report.py)
+// by leaving out its mildest findings; a test holds that below this limit.
+export const MAX_REPORT_BODY_BYTES = 512 * 1024;
+// One finding per Hugging Face repo, so roomy: the body limit is the bound.
 const MAX_FINDINGS = 5000;
 const MAX_MESSAGE = 2000;
 
@@ -84,7 +97,11 @@ export function parseSyncReport(raw: unknown): Result<SyncReport> {
 			}
 			findings.push({ status: finding.status, message: finding.message.slice(0, MAX_MESSAGE) });
 		}
-		platforms.push({ id: platform.id, status: platform.status, findings });
+		const omitted = platform.omitted === undefined ? 0 : platform.omitted;
+		if (typeof omitted !== 'number' || !Number.isInteger(omitted) || omitted < 0) {
+			return fail(`platform ${platform.id} has a malformed omitted count`);
+		}
+		platforms.push({ id: platform.id, status: platform.status, findings, omitted });
 	}
 
 	return ok({

@@ -20,7 +20,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -70,7 +69,13 @@ from sync_profiles_lib.models import (
     Status,
     SyncResult,
 )
-from sync_profiles_lib.report import Report, build_report_payload, worst_status
+from sync_profiles_lib.report import (
+    MAX_REPORT_BYTES,
+    Report,
+    build_report_payload,
+    render_report,
+    worst_status,
+)
 from sync_profiles_lib.ssot import (
     _is_yaml_bool_true,
     _normalize_devto_tags,
@@ -88,6 +93,7 @@ __all__ = [
     "GITHUB_HOST",
     "HF_DEFAULT_BACKLINK",
     "HF_SPECIAL_BACKLINKS",
+    "MAX_REPORT_BYTES",
     "PROFILE_READMES",
     "SITE_URL",
     "BlogPostMeta",
@@ -129,6 +135,7 @@ __all__ = [
     "main",
     "parse_args",
     "parse_blog_post",
+    "render_report",
     "sync_devto_articles",
     "sync_github",
     "sync_huggingface_cards",
@@ -190,7 +197,7 @@ def write_json_report(
     overall: Overall = (
         "error" if result.errors else "drift" if result.drift else "clean"
     )
-    payload = build_report_payload(
+    text = render_report(
         findings,
         overall=overall,
         applied=applied,
@@ -198,7 +205,7 @@ def write_json_report(
         run_url=actions_run_url(os.environ),
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

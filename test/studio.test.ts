@@ -28,7 +28,11 @@ import {
 	type LintIssue
 } from '../src/lib/server/studio/drafts.ts';
 import { callStudioTool, STUDIO_TOOLS } from '../src/lib/server/studio/mcp-tools.ts';
-import { parseSyncReport } from '../src/lib/server/studio/report.ts';
+import {
+	MAX_REPORT_BODY_BYTES,
+	parseSyncReport,
+	syncNotes
+} from '../src/lib/server/studio/report.ts';
 import { ensureSchema, SCHEMA_VERSION } from '../src/lib/server/studio/schema.ts';
 import type { SqlDatabase } from '../src/lib/server/studio/sql.ts';
 import { draftFromForm, revisionFromForm } from '../src/routes/studio/drafts/form.ts';
@@ -727,6 +731,43 @@ test('a report with one finding per Hugging Face repo is accepted', () => {
 	});
 	assert.ok(parsed.ok);
 	assert.equal(parsed.value.platforms[0]?.findings.length, 450);
+});
+
+test('a report may say how many findings the sync left out', () => {
+	const platform = { id: 'huggingface', status: 'drift', findings: report.platforms[0]?.findings ?? [] };
+	const parsed = parseSyncReport({ ...report, platforms: [{ ...platform, omitted: 4188 }] });
+	assert.ok(parsed.ok);
+	assert.equal(parsed.value.platforms[0]?.omitted, 4188);
+	// Reports without the count have left nothing out.
+	const plain = parseSyncReport({ ...report, platforms: [platform] });
+	assert.ok(plain.ok);
+	assert.equal(plain.value.platforms[0]?.omitted, 0);
+	for (const omitted of [-1, 1.5, '3', null]) {
+		assert.ok(!parseSyncReport({ ...report, platforms: [{ ...platform, omitted }] }).ok, String(omitted));
+	}
+});
+
+test('the notes list what needs a look, and say when lines were left out', () => {
+	const findings = [
+		{ status: 'ok', message: 'fine' },
+		{ status: 'drift', message: 'bio differs' },
+		{ status: 'skipped', message: 'no token' }
+	] as const;
+	assert.deepEqual(syncNotes({ id: 'github', status: 'drift', findings, omitted: 0 }), ['bio differs']);
+	assert.deepEqual(syncNotes({ id: 'github', status: 'drift', findings, omitted: 12 }), [
+		'bio differs',
+		'12 milder lines are only in the run log.'
+	]);
+});
+
+test('the sync keeps its report below what the endpoint accepts', () => {
+	const producer = readFileSync(
+		new URL('../scripts/sync_profiles_lib/report.py', import.meta.url),
+		'utf8'
+	);
+	const kib = /^MAX_REPORT_BYTES: Final\[int\] = (\d+) \* 1024$/m.exec(producer)?.[1];
+	assert.ok(kib, 'could not find MAX_REPORT_BYTES');
+	assert.ok(Number(kib) * 1024 < MAX_REPORT_BODY_BYTES);
 });
 
 test('the newest sync report wins', async () => {

@@ -1,6 +1,7 @@
 import type { Actions, PageServerLoad } from './$types';
 import { lintDraft } from '#lib/server/studio/drafts.js';
 import { ownerStudio } from '#lib/server/studio/locals.js';
+import { syncNotes } from '#lib/server/studio/report.js';
 import {
 	AUTO_ACTIONS,
 	isAutoAction,
@@ -23,20 +24,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 			kind: platform.sync,
 			pasted: platform.sync === 'manual' ? pasted : null,
 			status: result?.status ?? null,
-			// What needs a look; "ok" lines would only add noise.
-			notes:
-				result?.findings
-					.filter((finding) => finding.status !== 'ok' && finding.status !== 'skipped')
-					.map((finding) => finding.message) ?? []
+			notes: result ? syncNotes(result) : []
 		};
 	});
 	// Checked by the sync but not a profile with copy of its own (the READMEs).
 	const others = [...synced.values()].map((platform) => ({
 		id: platform.id,
 		status: platform.status,
-		notes: platform.findings
-			.filter((finding) => finding.status !== 'ok' && finding.status !== 'skipped')
-			.map((finding) => finding.message)
+		notes: syncNotes(platform)
 	}));
 
 	return {
