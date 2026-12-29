@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { brandField, brandPlatforms } from '../src/lib/data/brand.ts';
+import { links } from '../src/lib/data/links.ts';
 import { site } from '../src/lib/data/site.ts';
 
 const allFields = brandPlatforms.flatMap((platform) =>
@@ -35,6 +36,18 @@ test('a platform without fields still says what to do', () => {
 		assert.ok(platform.fields.length > 0 || (platform.steps?.length ?? 0) > 0, platform.id);
 		assert.equal(new URL(platform.editUrl).protocol, 'https:', platform.id);
 	}
+});
+
+test('a public profile link is https and is one the site shows on /links', () => {
+	const shown = new Set(links.map((link) => link.url));
+	const withProfile = brandPlatforms.filter((platform) => platform.profileUrl !== undefined);
+	assert.ok(withProfile.length >= 10);
+	for (const platform of withProfile) {
+		assert.equal(new URL(platform.profileUrl ?? '').protocol, 'https:', platform.id);
+		assert.ok(shown.has(platform.profileUrl ?? ''), platform.id);
+	}
+	const urls = withProfile.map((platform) => platform.profileUrl);
+	assert.equal(new Set(urls).size, urls.length);
 });
 
 test('bios carry the evergreen role and maintainer wording', () => {

@@ -10,12 +10,14 @@
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
+
+	const channelQuery = $derived(data.channel ? `&channel=${data.channel.id}` : '');
 </script>
 
 <nav class="flex gap-1 text-sm" aria-label="Draft status">
 	{#each data.views as view (view)}
 		<a
-			href={`/studio/drafts?view=${view}`}
+			href={`/studio/drafts?view=${view}${channelQuery}`}
 			aria-current={data.view === view ? 'page' : undefined}
 			class="rounded-full px-3 py-1 capitalize transition-colors {data.view === view
 				? 'bg-surface-high font-medium text-heading'
@@ -25,6 +27,15 @@
 		</a>
 	{/each}
 </nav>
+
+{#if data.channel}
+	<p class="mt-3 text-xs text-muted">
+		Only {data.channel.label}.
+		<a class="underline hover:text-heading" href={`/studio/drafts?view=${data.view}`}>
+			Show all channels
+		</a>
+	</p>
+{/if}
 
 {#if data.drafts.length === 0}
 	<p class="mt-5 text-sm text-muted">No drafts here.</p>

@@ -5,9 +5,6 @@
 
 	let { data, form }: PageProps = $props();
 
-	const toPaste = $derived(
-		data.profiles.filter((profile) => profile.pasted === 'todo' || profile.pasted === 'stale').length
-	);
 	const repoUrl = 'https://github.com/kleinbem/kleinbem-site';
 </script>
 
@@ -20,9 +17,11 @@
 		<p class="text-xs text-muted">Approved, not posted</p>
 		<p class="mt-1 text-2xl font-semibold text-heading">{data.counts.approved}</p>
 	</a>
-	<a href="/studio/checklist" class="{cardClass} transition-shadow hover:shadow-elevation-2">
-		<p class="text-xs text-muted">Profiles to paste</p>
-		<p class="mt-1 text-2xl font-semibold text-heading">{toPaste}</p>
+	<a href="/studio/spaces" class="{cardClass} transition-shadow hover:shadow-elevation-2">
+		<p class="text-xs text-muted">Spaces that need you</p>
+		<p class="mt-1 text-2xl font-semibold text-heading">
+			{data.spaces.needYou}<span class="text-sm font-normal text-muted"> of {data.spaces.total}</span>
+		</p>
 	</a>
 	<div class={cardClass}>
 		<p class="text-xs text-muted">CV</p>
@@ -69,7 +68,7 @@
 {/if}
 
 <div class="mt-10 flex flex-wrap items-baseline justify-between gap-2">
-	<h2 class="text-lg font-medium text-heading">Profiles</h2>
+	<h2 class="text-lg font-medium text-heading">Profile sync</h2>
 	<p class="text-xs text-muted">
 		{#if data.sync}
 			Last sync {formatDateTime(data.sync.receivedAt)}:
@@ -83,67 +82,9 @@
 	</p>
 </div>
 
-<div class="mt-3 overflow-x-auto rounded-xl bg-surface shadow-elevation-1">
-	<table class="w-full text-left text-sm">
-		<thead class="text-xs text-muted">
-			<tr>
-				<th class="px-5 py-3 font-medium">Platform</th>
-				<th class="px-3 py-3 font-medium">Kept by</th>
-				<th class="px-3 py-3 font-medium">Sync</th>
-				<th class="px-3 py-3 font-medium">Pasted</th>
-				<th class="px-5 py-3 font-medium">Notes</th>
-			</tr>
-		</thead>
-		<tbody class="divide-y divide-line">
-			{#each data.profiles as profile (profile.id)}
-				<tr class="align-top">
-					<td class="px-5 py-3">
-						<a class="text-heading hover:text-accent" href={profile.editUrl} rel="noreferrer">
-							{profile.name}
-						</a>
-					</td>
-					<td class="px-3 py-3 text-muted">{profile.kind === 'api' ? 'sync job' : 'you'}</td>
-					<td class="px-3 py-3">
-						{#if profile.status}
-							<span class={badgeClass(profile.status)}>{profile.status}</span>
-						{:else}
-							<span class="text-muted">–</span>
-						{/if}
-					</td>
-					<td class="px-3 py-3">
-						{#if profile.pasted}
-							<a href={`/studio/checklist#${profile.id}`} class={badgeClass(profile.pasted)}>
-								{profile.pasted}
-							</a>
-						{:else}
-							<span class="text-muted">–</span>
-						{/if}
-					</td>
-					<td class="px-5 py-3 text-xs text-muted">
-						{#each profile.notes as note, index (index)}
-							<p>{note}</p>
-						{/each}
-					</td>
-				</tr>
-			{/each}
-			{#each data.others as other (other.id)}
-				<tr class="align-top">
-					<td class="px-5 py-3 text-heading">{other.id}</td>
-					<td class="px-3 py-3 text-muted">sync job</td>
-					<td class="px-3 py-3"><span class={badgeClass(other.status)}>{other.status}</span></td>
-					<td class="px-3 py-3 text-muted">–</td>
-					<td class="px-5 py-3 text-xs text-muted">
-						{#each other.notes as note, index (index)}
-							<p>{note}</p>
-						{/each}
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
-
 <p class="mt-3 text-xs text-muted">
+	<a class="underline hover:text-heading" href="/studio/spaces">Result per space</a>
+	·
 	<a class="underline hover:text-heading" href={`${repoUrl}/actions/workflows/sync-profiles.yaml`}>
 		Run the profile sync
 	</a>

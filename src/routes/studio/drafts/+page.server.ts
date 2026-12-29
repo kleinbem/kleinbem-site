@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { CHANNELS, lintDraft, type DraftStatus } from '#lib/server/studio/drafts.js';
+import { CHANNELS, isChannel, lintDraft, type DraftStatus } from '#lib/server/studio/drafts.js';
 import { ownerStudio } from '#lib/server/studio/locals.js';
 import { fileDraft, loadSettings } from '#lib/server/studio/service.js';
 import { listDrafts } from '#lib/server/studio/store.js';
@@ -22,9 +22,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const requested = url.searchParams.get('view');
 	const view: View = isView(requested) ? requested : 'open';
 	const statuses: readonly DraftStatus[] = VIEWS[view];
-	const [drafts, settings] = await Promise.all([listDrafts(db, { statuses }), loadSettings(db)]);
+	const requestedChannel = url.searchParams.get('channel');
+	const channel = isChannel(requestedChannel) ? requestedChannel : undefined;
+	const [drafts, settings] = await Promise.all([
+		listDrafts(db, { statuses, channel }),
+		loadSettings(db)
+	]);
 	return {
 		view,
+		channel: channel ? { id: channel, label: CHANNELS[channel].label } : null,
 		views: Object.keys(VIEWS),
 		channels: Object.entries(CHANNELS).map(([id, channel]) => ({ id, label: channel.label })),
 		drafts: drafts.map((draft) => ({
