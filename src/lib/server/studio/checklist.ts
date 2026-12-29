@@ -45,8 +45,12 @@ export function checklistPlatforms(): BrandPlatform[] {
 }
 
 export function copyHash(platform: BrandPlatform): Promise<string> {
+	// The label counts: a LinkedIn role carries its title and employer there.
 	return sha256Hex(
-		JSON.stringify([platform.fields.map((field) => [field.id, field.text]), platform.steps ?? []])
+		JSON.stringify([
+			platform.fields.map((field) => [field.id, field.label, field.text]),
+			platform.steps ?? []
+		])
 	);
 }
 

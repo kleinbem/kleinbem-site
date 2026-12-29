@@ -163,6 +163,16 @@ test('parseDraftContent trims, dedupes sources and rejects bad input', () => {
 	}
 });
 
+test('an X thread of only separators has no post and is refused', () => {
+	for (const body of ['---', '---\n---', ' --- \n\n---\n']) {
+		const result = parseDraftContent({ ...linkedinPost, channel: 'x', body });
+		assert.ok(!result.ok, JSON.stringify(body));
+		assert.match(result.error, /body is empty/);
+	}
+	// On a channel without threads the same text is an ordinary post.
+	assert.ok(parseDraftContent({ ...linkedinPost, body: '---' }).ok);
+});
+
 test('a draft with a phone number is refused before it reaches the database', () => {
 	const result = parseDraftContent({ ...linkedinPost, body: 'Call me on +353 21 123 4567.' });
 	assert.ok(!result.ok);
@@ -232,6 +242,17 @@ test('lint warns on site links only while promotion is off', () => {
 	} as const;
 	assert.deepEqual(codes(lintDraft(draft, { sitePromotion: false })), ['warning:site-link']);
 	assert.deepEqual(codes(lintDraft(draft, { sitePromotion: true })), []);
+	// Plain http, or a sentence's punctuation stuck to the link, is still the site.
+	for (const body of [
+		'http://kleinbem.dev/blog/a',
+		'Read https://www.kleinbem.dev/blog/a.',
+		'On https://kleinbem.dev, and elsewhere',
+		'https://kleinbem.dev./blog'
+	]) {
+		assert.deepEqual(codes(lintDraft({ ...draft, body }, { sitePromotion: false })), [
+			'warning:site-link'
+		]);
+	}
 	// A lookalike host is not the site.
 	assert.deepEqual(
 		codes(lintDraft({ ...draft, body: 'https://kleinbem.dev.example.org/x' }, { sitePromotion: false })),
@@ -393,6 +414,12 @@ test('a checklist entry is todo, then done, then stale when the copy changes', a
 
 	await clearChecklist(db, 'linkedin');
 	assert.equal(await state(), 'todo');
+
+	// A role's title and employer live in the label: a change there is a change.
+	const [first, ...rest] = linkedin.fields;
+	assert.ok(first);
+	const retitled = { ...linkedin, fields: [{ ...first, label: `${first.label} (new)` }, ...rest] };
+	assert.notEqual(await copyHash(retitled), await copyHash(linkedin));
 });
 
 const report = {

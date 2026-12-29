@@ -81,6 +81,16 @@ function httpsUrl(value: string): URL | null {
 	}
 }
 
+// The host of a link found in running text, where a sentence's full stop or
+// comma can stick to the URL. Plain http counts: it is still a link to the site.
+function linkHost(url: string): string | null {
+	try {
+		return new URL(url.replace(/[.,;:!?'"]+$/, '')).hostname.replace(/\.$/, '');
+	} catch {
+		return null;
+	}
+}
+
 function stringField(raw: Record<string, unknown>, key: string, max: number): Result<string> {
 	const value = raw[key] ?? '';
 	if (typeof value !== 'string') return fail(`${key} must be a string`);
@@ -103,7 +113,10 @@ export function parseDraftContent(raw: unknown): Result<DraftContent> {
 	if (title.value === '') return fail('title is empty');
 	const body = stringField(input, 'body', MAX_BODY);
 	if (!body.ok) return body;
-	if (body.value === '') return fail('body is empty');
+	// A thread of nothing but separators has no post in it.
+	if (body.value === '' || splitPosts(input.channel, body.value).length === 0) {
+		return fail('body is empty');
+	}
 	const origin = stringField(input, 'origin', MAX_ORIGIN);
 	if (!origin.ok) return origin;
 
@@ -197,7 +210,7 @@ export function lintDraft(
 		}
 	}
 
-	if (!options.sitePromotion && urls.some((url) => SITE_HOSTS.has(httpsUrl(url)?.hostname ?? ''))) {
+	if (!options.sitePromotion && urls.some((url) => SITE_HOSTS.has(linkHost(url) ?? ''))) {
 		issues.push({
 			code: 'site-link',
 			severity: 'warning',
