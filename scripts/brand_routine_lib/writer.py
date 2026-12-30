@@ -8,6 +8,7 @@ planted instruction can do is spoil a draft the owner reads before posting.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -17,7 +18,8 @@ from typing import Final
 from .plan import Subject
 
 _MAX_FACTS: Final = 60_000
-_TIMEOUT_S: Final = 600
+_TIMEOUT_S: Final = 240
+_FACTS_TAG: Final = re.compile(r"</?\s*facts\s*>", re.IGNORECASE)
 
 _CHANNEL_RULES: Final[Mapping[str, str]] = {
     "x": (
@@ -84,7 +86,7 @@ def build_prompt(
             "nothing a reader would care about, set newsworthy to false, say why in "
             "reason, and leave the posts empty."
         )
-    facts = subject.facts[:_MAX_FACTS].replace("</facts>", "")
+    facts = _FACTS_TAG.sub("(facts)", subject.facts[:_MAX_FACTS])
     parts.append(f"<facts>\n{facts}\n</facts>")
     return "\n\n".join(parts)
 

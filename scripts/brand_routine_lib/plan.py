@@ -20,6 +20,12 @@ BLOG_CHANNELS: Final = ("x", "linkedin", "substack", "discord")
 RELEASE_CHANNELS: Final = ("x", "discord")
 
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
+# Sites turn these into links without a scheme. Only common endings, so that
+# file names (plan.py, llama.cpp) stay text.
+_BARE_LINK = re.compile(
+    r"\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|co|app|ie)\b(?:/[^\s<>()\[\]\"'`]*)?",
+    re.IGNORECASE,
+)
 _GAP = re.compile(r"\[GAP\b[^\]]*\]")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _OWN_HOSTED = re.compile(
@@ -56,6 +62,12 @@ class Subject:
 
 def _clean_url(url: str) -> str:
     return url.rstrip(".,;:!?*_")
+
+
+def _link_key(link: str) -> str:
+    """Return what a link points at, however it is written."""
+    bare = re.sub(r"^(?:https?://)?(?:www\.)?", "", _clean_url(link))
+    return bare.rstrip("/").lower()
 
 
 def own_links(text: str) -> tuple[str, ...]:
@@ -138,10 +150,12 @@ def unsupported_claims(body: str, subject: Subject) -> list[str]:
     This only proves that a number appears in the source text, not that it is
     used for the right thing: that stays with the owner.
     """
-    urls = [_clean_url(url) for url in _URL.findall(body)]
-    allowed = {link.rstrip("/") for link in subject.links}
-    bad_links = [url for url in urls if url.rstrip("/") not in allowed]
-    prose = _URL.sub(" ", _GAP.sub(" ", body))
+    text = _GAP.sub(" ", body)
+    prose = _URL.sub(" ", text)
+    links = [*_URL.findall(text), *_BARE_LINK.findall(prose)]
+    allowed = {_link_key(link) for link in subject.links}
+    bad_links = [_clean_url(link) for link in links if _link_key(link) not in allowed]
+    prose = _BARE_LINK.sub(" ", prose)
     facts = _numbers(f"{subject.title} {subject.facts}")
     bad_numbers = sorted(_numbers(prose) - facts)
     return [*dict.fromkeys(bad_links), *bad_numbers]

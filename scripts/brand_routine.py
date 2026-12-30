@@ -65,11 +65,14 @@ WATCHED_REPOS: Final = (
     "kleinbem-dev/nix-detour",
 )
 _MAX_README: Final = 15_000
-# What a failing network, service or answer raises; anything else is a bug.
+# What a failing network or service raises, or an answer of another shape
+# (KeyError, TypeError).
 _EXPECTED: Final = (
     http.client.HTTPException,
     OSError,
     ValueError,
+    KeyError,
+    TypeError,
     StudioError,
     WriterError,
     cv.CvError,
@@ -107,7 +110,7 @@ def fetch_releases(repo: str) -> list[Release]:
     """Return the published releases of a public GitHub repo, newest first."""
     raw = _fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=30")
     if not isinstance(raw, list):
-        raise ValueError(f"unexpected releases answer for {repo}")
+        raise TypeError(f"unexpected releases answer for {repo}")
     return [
         Release(
             repo=repo,
@@ -161,15 +164,16 @@ def _lint_errors(filed: Mapping[str, object]) -> list[str]:
 
 def draft_subject(
     studio: Studio, writer: Writer, subject: Subject, channels: Sequence[str]
-) -> str:
-    """Write and file the drafts for one subject; returns a line for the log.
+) -> bool:
+    """Write and file the drafts for one subject; False if it is not worth any.
 
     A draft is filed first and corrected once, so what the Studio's lint says
     counts and a failed correction still leaves a draft (with a [GAP] marker).
     """
     posts = writer.write(subject, channels)
     if posts.skip_reason is not None:
-        return f"{subject.origin}: skipped, {posts.skip_reason}"
+        print(f"{subject.origin}: skipped, {posts.skip_reason}")
+        return False
 
     drafts: dict[str, dict[str, object]] = {}
     corrections: dict[str, tuple[str, list[str]]] = {}
@@ -199,6 +203,8 @@ def draft_subject(
 
     if corrections:
         fixed = writer.write(subject, tuple(corrections), corrections)
+        if fixed.skip_reason is not None:
+            raise WriterError(f"no correction: {fixed.skip_reason}")
         for channel, body in fixed.bodies.items():
             studio.call(
                 "studio_update_draft",
@@ -209,7 +215,8 @@ def draft_subject(
                 body=with_gap(body, unsupported_claims(body, subject)),
                 sources=list(subject.sources),
             )
-    return f"{subject.origin}: filed {', '.join(drafts) or 'nothing'}"
+    print(f"{subject.origin}: filed {', '.join(drafts) or 'nothing'}")
+    return True
 
 
 def filed_drafts(studio: Studio) -> set[tuple[str, str]]:
@@ -222,7 +229,7 @@ def check_profiles(studio: Studio) -> None:
     """Run the read-only profile check and store its result in the Studio."""
     with tempfile.TemporaryDirectory(prefix="brand-sync-") as tmp:
         report = Path(tmp) / "report.json"
-        subprocess.run(
+        done = subprocess.run(
             [
                 sys.executable,
                 str(REPO_ROOT / "scripts" / "sync_profiles.py"),
@@ -232,9 +239,44 @@ def check_profiles(studio: Studio) -> None:
             # A platform error is in the report; only a missing report is not.
             check=False,
             capture_output=True,
+            text=True,
             timeout=600,
         )
+        if not report.is_file():
+            detail = (done.stderr or done.stdout).strip()[-200:]
+            raise OSError(f"sync_profiles.py exited {done.returncode}: {detail}")
         studio.send_report(json.loads(report.read_text(encoding="utf-8")))
+
+
+def file_launch_drafts(
+    studio: Studio,
+    writer: Writer,
+    today: date,
+    *,
+    site_promotion: bool,
+    dry_run: bool,
+    problems: Problems,
+) -> None:
+    """File drafts for up to MAX_SUBJECTS new subjects.
+
+    Skipped and failed subjects do not count, so they cannot keep a later one
+    from its turn until it is too old.
+    """
+    filed = filed_drafts(studio)
+    subjects = find_subjects(today, site_promotion=site_promotion, problems=problems)
+    done = 0
+    for subject in subjects:
+        channels = open_channels(subject, filed)
+        if not channels or done == MAX_SUBJECTS:
+            continue
+        print(f"{subject.origin}: to write for {', '.join(channels)}")
+        if dry_run or problems.attempt(
+            subject.origin,
+            lambda subject=subject, channels=channels: draft_subject(
+                studio, writer, subject, channels
+            ),
+        ):
+            done += 1
 
 
 def rebuild_cv(studio: Studio, ssot_hash: str) -> str:
@@ -311,23 +353,17 @@ def run(
             problems.attempt("profile check", lambda: check_profiles(studio))
 
     if "file-drafts" in allowed:
-        filed = filed_drafts(studio)
-        subjects = find_subjects(
-            now.date(), site_promotion=site_promotion, problems=problems
+        problems.attempt(
+            "launch drafts",
+            lambda: file_launch_drafts(
+                studio,
+                writer,
+                now.date(),
+                site_promotion=site_promotion,
+                dry_run=dry_run,
+                problems=problems,
+            ),
         )
-        todo = [(subject, open_channels(subject, filed)) for subject in subjects]
-        for subject, channels in [item for item in todo if item[1]][:MAX_SUBJECTS]:
-            print(f"{subject.origin}: to write for {', '.join(channels)}")
-            if dry_run:
-                continue
-            line = problems.attempt(
-                subject.origin,
-                lambda subject=subject, channels=channels: draft_subject(
-                    studio, writer, subject, channels
-                ),
-            )
-            if line:
-                print(line)
 
     cv_note: str | None = None
     if cv_stale and "cv-rebuild" in allowed and not dry_run:
@@ -400,6 +436,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"\n{digest.title}\n{digest.text}" if digest else "nothing needs the owner")
     topic = _secret(args.ntfy_topic_file)
+    if args.ntfy_topic_file is not None and topic is None:
+        problems.messages.append(f"ntfy: no topic in {args.ntfy_topic_file}")
+        print(problems.messages[-1], file=sys.stderr)
     if digest and topic and not args.dry_run:
         problems.attempt(
             "ntfy",
