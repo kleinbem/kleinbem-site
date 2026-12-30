@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 from typing import Final, Literal
 
@@ -120,6 +121,7 @@ class BlogPostMeta:
     canonical_url: str
     tags: tuple[str, ...]
     body_markdown: str
+    published: date | None = None
 
 
 @dataclass(frozen=True, slots=True)

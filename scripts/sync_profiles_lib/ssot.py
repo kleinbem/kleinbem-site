@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 from .models import (
@@ -157,6 +158,14 @@ def _normalize_devto_tags(raw_tags: Sequence[str]) -> tuple[str, ...]:
     return tuple(cleaned) if cleaned else DEFAULT_DEVTO_TAGS
 
 
+def _iso_date(value: str) -> date | None:
+    """Return the day of an ISO date or datetime, or None if it is neither."""
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
 def parse_blog_post(path: Path) -> BlogPostMeta | None:
     """Parse a Markdown blog post's frontmatter; returns None for drafts."""
     raw = path.read_text(encoding="utf-8")
@@ -215,6 +224,7 @@ def parse_blog_post(path: Path) -> BlogPostMeta | None:
         canonical_url=canonical_url,
         tags=_normalize_devto_tags(tags),
         body_markdown=f"{attribution}{body}\n",
+        published=_iso_date(meta.get("pubDate", "")),
     )
 
 
