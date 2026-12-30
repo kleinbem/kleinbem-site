@@ -142,6 +142,7 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(report_is_old(None, NOW))
         self.assertFalse(report_is_old("2026-12-21T08:10:00+00:00", NOW))
         self.assertTrue(report_is_old("2026-12-14T08:10:00.000Z", NOW))
+        self.assertFalse(report_is_old("2026-12-21T08:10:00", NOW))
 
     def test_digest_numbers_items_and_is_empty_when_all_is_well(self) -> None:
         def digest(**changes: object):

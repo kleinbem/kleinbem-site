@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Final
 
 from sync_profiles_lib.models import BlogPostMeta
@@ -174,7 +174,10 @@ def report_is_old(generated_at: str | None, now: datetime) -> bool:
     """Tell whether the last profile check is missing or too old to rely on."""
     if generated_at is None:
         return True
-    return now - datetime.fromisoformat(generated_at) > MAX_REPORT_AGE
+    generated = datetime.fromisoformat(generated_at)
+    if generated.tzinfo is None:
+        generated = generated.replace(tzinfo=UTC)
+    return now - generated > MAX_REPORT_AGE
 
 
 @dataclass(frozen=True, slots=True)

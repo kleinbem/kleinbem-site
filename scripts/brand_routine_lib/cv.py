@@ -62,7 +62,7 @@ def rebuild(repo_root: Path, private_config: Path, drive_dir: Path) -> int:
             # Drive and break links to it. Drive keeps the earlier version.
             for path in outputs:
                 copy = drive_dir / path.name
-                shutil.copy2(path, copy)
+                shutil.copyfile(path, copy)
                 if not filecmp.cmp(path, copy, shallow=False):
                     raise CvError(f"{path.name} on Google Drive is incomplete")
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
