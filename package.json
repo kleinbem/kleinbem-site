@@ -19,7 +19,7 @@
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource/roboto": "^5.3.1",
-    "@kleinbem/web-config": "github:kleinbem/web-config#v0.2.2",
+    "@kleinbem/web-config": "github:kleinbem/web-config#v0.2.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/svelte-form": "^1.33.6",
     "gray-matter": "^4.0.3",
